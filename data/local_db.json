@@ -1,0 +1,321 @@
+{
+  "users": [
+    {
+      "username": "saravana",
+      "email": "saravana@mkce.ac.in",
+      "name": "Saravana Priyan S T",
+      "role": "user",
+      "password_hash": "$2b$12$qIo.DK5UsQ0pqMAE1TYBguJyipQXBCFP3ecc/M9d/KbonR9zK.SJi",
+      "created_at": 1793071255.13328,
+      "_id": "6ae01897f8f65ad945bcce58"
+    },
+    {
+      "username": "admin",
+      "email": "admin@mkce.ac.in",
+      "name": "System Administrator",
+      "role": "admin",
+      "password_hash": "$2b$12$JXh9lCv84DD2EunoprE3uuKzQGt/WDNZ/bsERZYbJTAs4XnvMyvKG",
+      "created_at": 1793071256.004224,
+      "_id": "6ae01898f8f65ad945bcce59"
+    }
+  ],
+  "folders": [
+    {
+      "name": "AI Papers & Research",
+      "owner_id": "6ae01897f8f65ad945bcce58",
+      "color": "#39ff14",
+      "icon": "folder",
+      "description": "Primary multimodal deep learning research papers and project deliverables.",
+      "created_at": 1793071256.005433,
+      "_id": "6ae01898f8f65ad945bcce5a"
+    }
+  ],
+  "documents": [
+    {
+      "document_id": "doc_8c164c9373",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Report Restructured.Docx",
+      "filename": "REPORT_restructured.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_8c164c9373_REPORT_restructured.docx",
+      "file_size": 631411,
+      "page_count": 44,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793071274.7764707,
+      "last_opened_at": 1793071274.7764707,
+      "_id": "6ae018b9f8f65ad945bcce5b"
+    },
+    {
+      "document_id": "doc_a11ff13f16",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Onescript Final Paper V3.Docx",
+      "filename": "OneScript_Final_Paper_v3.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_a11ff13f16_OneScript_Final_Paper_v3.docx",
+      "file_size": 1338583,
+      "page_count": 6,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793071440.9458299,
+      "last_opened_at": 1793071440.9458299,
+      "_id": "6ae0195df8f65ad945bcce5c"
+    },
+    {
+      "document_id": "doc_9a396687a0",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Project Paper Revised.Docx",
+      "filename": "project_paper_revised.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_9a396687a0_project_paper_revised.docx",
+      "file_size": 178110,
+      "page_count": 5,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793071656.5432298,
+      "last_opened_at": 1793071656.5432298,
+      "_id": "6ae01a2df8f65ad945bcce5d"
+    },
+    {
+      "document_id": "doc_dd20102dd0",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Onescript Final Paper V3.Docx",
+      "filename": "OneScript_Final_Paper_v3.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_dd20102dd0_OneScript_Final_Paper_v3.docx",
+      "file_size": 1338583,
+      "page_count": 6,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793074428.9213517,
+      "last_opened_at": 1793074428.9213517,
+      "_id": "6ae02530fab140532ea35250"
+    },
+    {
+      "document_id": "doc_a44755fb2e",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Report Restructured (1).Docx",
+      "filename": "REPORT_restructured (1).docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_a44755fb2e_REPORT_restructured (1).docx",
+      "file_size": 631411,
+      "page_count": 44,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793074905.7185948,
+      "last_opened_at": 1793074905.7185948,
+      "_id": "6ae02703758b0ce06378e902"
+    },
+    {
+      "document_id": "doc_0c5fe8ece5",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Report Template.Docx",
+      "filename": "Report Template.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_0c5fe8ece5_Report Template.docx",
+      "file_size": 1631510,
+      "page_count": 1,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793079658.7825372,
+      "last_opened_at": 1793079658.7825372,
+      "_id": "6ae0396de274ac670ca9d55e"
+    },
+    {
+      "document_id": "doc_b7cafbdf1b",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Report Restructured (1).Docx",
+      "filename": "REPORT_restructured (1).docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_b7cafbdf1b_REPORT_restructured (1).docx",
+      "file_size": 631411,
+      "page_count": 1,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080134.6940362,
+      "last_opened_at": 1793080134.6940362,
+      "_id": "6ae03b48e274ac670ca9d55f"
+    },
+    {
+      "document_id": "doc_e717df68bd",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "Aiap Unit   05 Deatiled Notes.Pdf",
+      "filename": "AIAP UNIT - 05 DEATILED NOTES.pdf",
+      "file_type": "pdf",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_e717df68bd_AIAP UNIT - 05 DEATILED NOTES.pdf",
+      "file_size": 1380790,
+      "page_count": 49,
+      "tags": [
+        "pdf",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080163.036564,
+      "last_opened_at": 1793080163.036564,
+      "_id": "6ae03b66e274ac670ca9d560"
+    },
+    {
+      "document_id": "doc_2c575761d1",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Ssa2 Formatted.Docx",
+      "filename": "927623BAD100_SSA2-formatted.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_2c575761d1_927623BAD100_SSA2-formatted.docx",
+      "file_size": 1710545,
+      "page_count": 1,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080263.9525669,
+      "last_opened_at": 1793080263.9525669,
+      "_id": "6ae03bc8e274ac670ca9d561"
+    },
+    {
+      "document_id": "doc_8ba60c99c6",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Saravana Priyan S T Ai&Ap Al2 Compressed.Pdf",
+      "filename": "927623BAD100 SARAVANA PRIYAN S T-AI&AP-AL2_compressed.pdf",
+      "file_type": "pdf",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_8ba60c99c6_927623BAD100 SARAVANA PRIYAN S T-AI&AP-AL2_compressed.pdf",
+      "file_size": 997050,
+      "page_count": 5,
+      "tags": [
+        "pdf",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080286.3831935,
+      "last_opened_at": 1793080286.3831935,
+      "_id": "6ae03bdee274ac670ca9d562"
+    },
+    {
+      "document_id": "doc_486fe79869",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Saravana Priyan S T Ai&Ap Al2 Compressed.Pdf",
+      "filename": "927623BAD100 SARAVANA PRIYAN S T-AI&AP-AL2_compressed.pdf",
+      "file_type": "pdf",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_486fe79869_927623BAD100 SARAVANA PRIYAN S T-AI&AP-AL2_compressed.pdf",
+      "file_size": 997050,
+      "page_count": 5,
+      "tags": [
+        "pdf",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080300.2019818,
+      "last_opened_at": 1793080300.2019818,
+      "_id": "6ae03bece274ac670ca9d563"
+    },
+    {
+      "document_id": "doc_4e39f570c3",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Saravana Priyan S T Ai&Ap Ssa2 Compressed.Pdf",
+      "filename": "927623BAD100 SARAVANA PRIYAN S T-AI&AP-SSA2_compressed.pdf",
+      "file_type": "pdf",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_4e39f570c3_927623BAD100 SARAVANA PRIYAN S T-AI&AP-SSA2_compressed.pdf",
+      "file_size": 1984222,
+      "page_count": 5,
+      "tags": [
+        "pdf",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793080313.2039611,
+      "last_opened_at": 1793080313.2039611,
+      "_id": "6ae03bf9e274ac670ca9d564"
+    },
+    {
+      "document_id": "doc_a670b2b7e8",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Ssa2 Formatted.Docx",
+      "filename": "927623BAD100_SSA2-formatted.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_a670b2b7e8_927623BAD100_SSA2-formatted.docx",
+      "file_size": 1710545,
+      "page_count": 1,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793082541.3538337,
+      "last_opened_at": 1793082541.3538337,
+      "_id": "6ae044adb0ab7026973d4f13"
+    },
+    {
+      "document_id": "doc_ec2d3010f5",
+      "owner_id": "system",
+      "folder_id": null,
+      "title": "927623Bad100 Ssa2 Formatted.Docx",
+      "filename": "927623BAD100_SSA2-formatted.docx",
+      "file_type": "docx",
+      "file_path": "/home/saravana/projects/onlyoffice-vers-doudoc/uploads/doc_ec2d3010f5_927623BAD100_SSA2-formatted.docx",
+      "file_size": 1710545,
+      "page_count": 1,
+      "tags": [
+        "docx",
+        "workspace-upload"
+      ],
+      "status": "ready",
+      "uploaded_at": 1793112381.4846888,
+      "last_opened_at": 1793112381.4846888,
+      "_id": "6ae0b93dcbba7d0a3fa69717"
+    }
+  ],
+  "chat_sessions": [
+    {
+      "document_id": "doc_4e39f570c3",
+      "user_id": "6ae01897f8f65ad945bcce58",
+      "updated_at": 1793080346.5718677,
+      "messages": [
+        {
+          "id": "msg_1793080346571",
+          "role": "user",
+          "text": "explain me the figure 5",
+          "thought": null,
+          "citation": null,
+          "confidence": null,
+          "agentSteps": null,
+          "timestamp": "11:22"
+        }
+      ],
+      "_id": "6ae03c1ae274ac670ca9d565"
+    }
+  ]
+}

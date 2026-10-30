@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+models/
+*.log
+uploads/renders/
+data/db/
+data/mongodb.log
+.pytest_cache/
