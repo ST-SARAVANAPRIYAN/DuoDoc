@@ -72,20 +72,18 @@ const OnlyOfficeDocumentViewer = forwardRef(function OnlyOfficeDocumentViewer(
   // Send command to OneScript Bridge Plugin via postMessage
   const executePluginAction = (actionPayload) => {
     try {
-      console.log('[OnlyOffice Viewer] Executing plugin action:', actionPayload);
-
-      const payloadObj = {
-        type: 'onExternalPluginMessage',
-        pluginGuid: ONESCRIPT_PLUGIN_GUID,
-        data: actionPayload,
+      const actionId = 'act_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+      const enrichedPayload = {
+        ...actionPayload,
+        actionId,
       };
-      const payloadStr = JSON.stringify(payloadObj);
+
+      console.log('[OnlyOffice Viewer] Executing plugin action:', enrichedPayload);
 
       const customObj = {
         type: 'ONESCRIPT_EXECUTE_ACTION',
-        data: actionPayload,
+        data: enrichedPayload,
       };
-      const customStr = JSON.stringify(customObj);
 
       let dispatched = false;
 
@@ -93,38 +91,19 @@ const OnlyOfficeDocumentViewer = forwardRef(function OnlyOfficeDocumentViewer(
       if (pluginWindowRef.current) {
         try {
           pluginWindowRef.current.postMessage(customObj, '*');
-          pluginWindowRef.current.postMessage(customStr, '*');
-          pluginWindowRef.current.postMessage(payloadObj, '*');
-          pluginWindowRef.current.postMessage(payloadStr, '*');
           dispatched = true;
         } catch (e) {
           console.warn('[OnlyOffice Viewer] Direct plugin window dispatch error:', e);
         }
       }
 
-      // Strategy 2: Broadcast to editor iframe and nested frames
-      const iframe = containerRef.current?.querySelector('iframe');
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage(payloadObj, '*');
-        iframe.contentWindow.postMessage(payloadStr, '*');
-        iframe.contentWindow.postMessage(customObj, '*');
-        iframe.contentWindow.postMessage(customStr, '*');
-
-        // Strategy 3: Broadcast to any accessible nested frames inside the editor
-        try {
-          const innerFrames = iframe.contentDocument?.querySelectorAll('iframe') || [];
-          innerFrames.forEach((inner) => {
-            try {
-              inner.contentWindow?.postMessage(customObj, '*');
-              inner.contentWindow?.postMessage(customStr, '*');
-              inner.contentWindow?.postMessage(payloadObj, '*');
-              inner.contentWindow?.postMessage(payloadStr, '*');
-            } catch (ie) {}
-          });
-        } catch (ce) {
-          // Cross-origin boundary is normal
+      // Strategy 2: Fallback broadcast to editor iframe if plugin window not directly accessible
+      if (!dispatched) {
+        const iframe = containerRef.current?.querySelector('iframe');
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(customObj, '*');
+          dispatched = true;
         }
-        dispatched = true;
       }
 
       return dispatched;

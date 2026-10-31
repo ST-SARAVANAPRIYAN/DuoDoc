@@ -298,25 +298,38 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           }];
 
       plansToExecute.forEach((pPlan, pIdx) => {
-        const targetEl = docSummary?.pages?.[targetPageIdx]?.elements?.find(
-          (e) => e.id === pPlan.target_id
-        );
-        const resolvedTargetText = pPlan.target_text || (pPlan.target_id ? targetEl?.text : null) || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
+        let targetEl = null;
+        let targetElPageIdx = null;
+        if (pPlan.target_id && docSummary?.pages) {
+          for (let pgi = 0; pgi < docSummary.pages.length; pgi++) {
+            const pg = docSummary.pages[pgi];
+            const found = pg.elements?.find((e) => e.id === pPlan.target_id);
+            if (found) {
+              targetEl = found;
+              targetElPageIdx = pgi;
+              break;
+            }
+          }
+        }
+        const resolvedTargetText = pPlan.target_text || targetEl?.text || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
         const resolvedUpdates = {
           ...(pPlan.updates || {}),
           ...(pPlan.property ? { [pPlan.property]: pPlan.value } : {}),
         };
-        const resolvedNewText = resolvedUpdates.text || pPlan.value || '';
+        const resolvedNewText = resolvedUpdates.text || pPlan.text || pPlan.newText || pPlan.value || '';
 
         onlyOfficeRef.current.executePluginAction({
           action: pPlan.operation || res.operation || 'SET_STYLE',
           paraIndex: selectedPassage?.paraIndex ?? res.target_index ?? null,
           targetText: resolvedTargetText,
           targetId: pPlan.target_id || res.target_element_id || selectedPassage?.elementId || null,
+          targetType: targetEl?.type || (pPlan.target_id?.includes('heading') ? 'heading' : 'paragraph'),
+          pageIdx: targetElPageIdx ?? res.page_idx ?? targetPageIdx,
           property: pPlan.property || res.property,
           value: pPlan.value ?? res.value,
           updates: resolvedUpdates,
           newText: resolvedNewText,
+          text: resolvedNewText,
           bold: ('bold' in resolvedUpdates)
             ? (resolvedUpdates.bold === true || String(resolvedUpdates.bold).toLowerCase() === 'true')
             : ((pPlan.property || res.property) === 'bold' ? (pPlan.value === true || String(pPlan.value).toLowerCase() === 'true') : false),
@@ -450,7 +463,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
         documentId: docSummary.document_id,
         pageIdx: targetPageIdx,
         instruction: promptToSend,
-        targetId: selectedPassage?.elementId || null,
+        targetId: (selectedPassage?.elementId && selectedPassage.elementId !== 'selection' && !selectedPassage.elementId.includes('undefined')) ? selectedPassage.elementId : null,
         targetText: selectedPassage?.selectedText || null,
         engine: activeEngine || 'qwopus-9b',
         renderEngine: 'canvas',
@@ -714,6 +727,10 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
 
   const getMinimalActionSummary = (manipResult) => {
     if (!manipResult) return 'Document updated cleanly';
+    if (manipResult.operation === 'DELETE_ELEMENT' || manipResult.applied_plans?.[0]?.operation === 'DELETE_ELEMENT') {
+      const delCount = manipResult.applied_plans?.length || 1;
+      return `Deleted ${delCount > 1 ? `${delCount} elements` : 'element'} cleanly`;
+    }
     const updates = manipResult.updates || manipResult.applied_plans?.[0]?.updates || {};
     const keys = Object.keys(updates);
     if (keys.length > 0) {
@@ -860,25 +877,38 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             }];
 
         plansToExecute.forEach((pPlan, pIdx) => {
-          const targetEl = docSummary?.pages?.[targetPageIdx]?.elements?.find(
-            (e) => e.id === pPlan.target_id
-          );
-          const resolvedTargetText = pPlan.target_text || (pPlan.target_id ? targetEl?.text : null) || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
+          let targetEl = null;
+          let targetElPageIdx = null;
+          if (pPlan.target_id && docSummary?.pages) {
+            for (let pgi = 0; pgi < docSummary.pages.length; pgi++) {
+              const pg = docSummary.pages[pgi];
+              const found = pg.elements?.find((e) => e.id === pPlan.target_id);
+              if (found) {
+                targetEl = found;
+                targetElPageIdx = pgi;
+                break;
+              }
+            }
+          }
+          const resolvedTargetText = pPlan.target_text || targetEl?.text || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
           const resolvedUpdates = {
             ...(pPlan.updates || {}),
             ...(pPlan.property ? { [pPlan.property]: pPlan.value } : {}),
           };
-          const resolvedNewText = resolvedUpdates.text || pPlan.value || '';
+          const resolvedNewText = resolvedUpdates.text || pPlan.text || pPlan.newText || pPlan.value || '';
 
           onlyOfficeRef.current.executePluginAction({
             action: pPlan.operation || res.operation || 'SET_STYLE',
             paraIndex: selectedPassage?.paraIndex ?? res.target_index ?? null,
             targetText: resolvedTargetText,
             targetId: pPlan.target_id || res.target_element_id || selectedPassage?.elementId || null,
+            targetType: targetEl?.type || (pPlan.target_id?.includes('heading') ? 'heading' : 'paragraph'),
+            pageIdx: targetElPageIdx ?? res.page_idx ?? targetPageIdx,
             property: pPlan.property || res.property,
             value: pPlan.value ?? res.value,
             updates: resolvedUpdates,
             newText: resolvedNewText,
+            text: resolvedNewText,
             bold: ('bold' in resolvedUpdates)
               ? (resolvedUpdates.bold === true || String(resolvedUpdates.bold).toLowerCase() === 'true')
               : ((pPlan.property || res.property) === 'bold' ? (pPlan.value === true || String(pPlan.value).toLowerCase() === 'true') : false),
@@ -1688,11 +1718,12 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
               ref={onlyOfficeRef}
               documentId={docSummary?.document_id}
               onSelectionChange={(sel) => {
-                if (sel && (sel.text || sel.paraIndex !== null || sel.paraText)) {
+                const hasValidParaIndex = typeof sel?.paraIndex === 'number' && !isNaN(sel.paraIndex);
+                if (sel && (sel.text || hasValidParaIndex || sel.paraText)) {
                   const displayText = sel.text || (sel.paraText ? sel.paraText.trim().substring(0, 45) + (sel.paraText.length > 45 ? '...' : '') : `Paragraph #${(sel.paraIndex ?? 0) + 1}`);
                   setSelectedPassage({
-                    elementId: sel.paraIndex !== null ? `paragraph_0_${sel.paraIndex}` : 'selection',
-                    paraIndex: sel.paraIndex,
+                    elementId: hasValidParaIndex ? `paragraph_0_${sel.paraIndex}` : 'selection',
+                    paraIndex: hasValidParaIndex ? sel.paraIndex : null,
                     type: 'paragraph',
                     text: displayText,
                     selectedText: sel.text || null,

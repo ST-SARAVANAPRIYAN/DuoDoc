@@ -85,7 +85,20 @@ class ReplaceTextTool(BaseDocumentTool):
             else:
                 elem.text = elem.text.replace(sub_string, new_text, 1)
         else:
-            elem.text = new_text
+            # Preserve label if element has a key-value colon pattern (e.g. "NAME : SARAVANA" -> "NAME : sardheesh m")
+            if ":" in elem.text:
+                parts = elem.text.split(":", 1)
+                prefix = parts[0].strip()
+                if not new_text.lower().startswith(prefix.lower()):
+                    elem.text = f"{prefix} : {new_text.strip()}"
+                else:
+                    elem.text = new_text
+            else:
+                elem.text = new_text
+
+        # Invalidate stale pre-mutation character span positions
+        if elem.metadata:
+            elem.metadata.pop("spans", None)
 
         return ToolResult(
             success=True,

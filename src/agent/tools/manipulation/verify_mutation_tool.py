@@ -72,10 +72,34 @@ class VerifyMutationTool(BaseDocumentTool):
         verification_checks: List[Dict[str, Any]] = []
         all_passed = True
         intended_set = set(intended_ids)
+        is_deletion = (
+            kwargs.get("is_deletion", False) or
+            kwargs.get("operation") in ("DELETE_ELEMENT", "DELETE_SELECTION", "REMOVE_CONTENT") or
+            any(target_prop_map.get(tid, {}).get("delete") for tid in intended_ids) or
+            expected_props.get("delete") is True
+        )
 
         # 1. Check Target Elements Existence & Property Match
         for tid in intended_ids:
             found = doc.find_element(tid)
+            if is_deletion:
+                if not found:
+                    verification_checks.append({
+                        "element_id": tid,
+                        "check": "deletion",
+                        "status": "PASSED",
+                        "detail": f"Target element '{tid}' cleanly removed from document."
+                    })
+                else:
+                    all_passed = False
+                    verification_checks.append({
+                        "element_id": tid,
+                        "check": "deletion",
+                        "status": "FAILED",
+                        "detail": f"Target element '{tid}' still exists in document after deletion."
+                    })
+                continue
+
             if not found:
                 all_passed = False
                 verification_checks.append({

@@ -1334,34 +1334,23 @@ class QwopusVLMClient:
             "You are an expert Document Manipulation Engine powered by Qwopus 3.5 9B.\n"
             "Analyze the document visual layout and structural AST elements carefully.\n"
             "Identify target element IDs from the AST (e.g. heading_0_3) without brackets.\n\n"
-            "Output your final plan strictly as a JSON object inside ```json ... ```:\n"
-            "For single-element modifications:\n"
-            "{\n"
-            "  \"target_id\": \"<element_id or null>\",\n"
-            "  \"operation\": \"SET_STYLE\" or \"REPLACE_TEXT\",\n"
-            "  \"property\": \"<bold|italic|underline|font_size|font_family|color|alignment>\",\n"
-            "  \"value\": <new_value>,\n"
-            "  \"updates\": {<property>: <value>},\n"
-            "  \"reasoning\": \"<concise explanation>\"\n"
-            "}\n\n"
+            "Supported Operations:\n"
+            "1. SET_STYLE: For styling changes (bold, italic, underline, font_size, color, alignment, etc.)\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"SET_STYLE\", \"updates\": {<property>: <value>}}\n"
+            "2. REPLACE_TEXT: For editing, rewriting, or replacing text in an existing element (e.g. changing names, values)\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"REPLACE_TEXT\", \"updates\": {\"text\": \"<new_text>\"}}\n"
+            "3. ADD_CONTENT: For generating, writing, or inserting new essays, sections, headings, or body text\n"
+            "   Format: {\"target_id\": null, \"operation\": \"ADD_CONTENT\", \"text\": \"<generated content>\", \"updates\": {\"font_size\": 12}}\n"
+            "4. DELETE_ELEMENT: For removing, deleting, or erasing elements or sections (e.g. 'remove problem statement', 'delete section')\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"DELETE_ELEMENT\"}\n\n"
             "For compound instructions targeting multiple elements, decompose into a 'tasks' list:\n"
             "{\n"
             "  \"tasks\": [\n"
-            "    {\n"
-            "      \"target_id\": \"<element_id_1>\",\n"
-            "      \"operation\": \"SET_STYLE\",\n"
-            "      \"updates\": {<property>: <value>},\n"
-            "      \"reasoning\": \"<explanation>\"\n"
-            "    },\n"
-            "    {\n"
-            "      \"target_id\": \"<element_id_2>\",\n"
-            "      \"operation\": \"SET_STYLE\",\n"
-            "      \"updates\": {<property>: <value>},\n"
-            "      \"reasoning\": \"<explanation>\"\n"
-            "    }\n"
+            "    {\"target_id\": \"<id1>\", \"operation\": \"SET_STYLE\", \"updates\": { ... }},\n"
+            "    {\"target_id\": \"<id2>\", \"operation\": \"REPLACE_TEXT\", \"updates\": {\"text\": \"...\"}}\n"
             "  ]\n"
             "}\n"
-            "If the user did not specify any target, set target_id to null."
+            "Output your final plan strictly as a JSON object inside ```json ... ```."
         )
 
         user_content = (
@@ -1371,10 +1360,19 @@ class QwopusVLMClient:
             f"User Instruction: \"{instruction}\""
         )
 
-        image = self._normalize_pil_image(image)
-        buffered = BytesIO()
-        image.save(buffered, format="JPEG", quality=85)
-        img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+        if image is not None:
+            image = self._normalize_pil_image(image)
+            buffered = BytesIO()
+            image.save(buffered, format="JPEG", quality=85)
+            img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+            user_msg_content = [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                {"type": "text", "text": user_content}
+            ]
+        else:
+            user_msg_content = [
+                {"type": "text", "text": user_content}
+            ]
 
         payload = {
             "model": "qwopus",
@@ -1382,10 +1380,7 @@ class QwopusVLMClient:
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-                        {"type": "text", "text": user_content}
-                    ]
+                    "content": user_msg_content
                 }
             ],
             "temperature": 0.1,
@@ -1424,9 +1419,20 @@ class QwopusVLMClient:
                                 t_updates = {}
                             if t.get("property") and "value" in t:
                                 t_updates.setdefault(t["property"], t["value"])
+                            if "text" in t:
+                                t_updates.setdefault("text", t["text"])
+                            if "content" in t:
+                                t_updates.setdefault("text", t["content"])
+                            if "text_content" in t_updates:
+                                t_updates.setdefault("text", t_updates.pop("text_content"))
+                            if "new_text" in t_updates:
+                                t_updates.setdefault("text", t_updates.pop("new_text"))
+                            op = t.get("operation", "SET_STYLE")
+                            if "text" in t_updates and op == "SET_STYLE":
+                                op = "REPLACE_TEXT"
                             cleaned_tasks.append({
                                 "target_id": c_id,
-                                "operation": t.get("operation", "SET_STYLE"),
+                                "operation": op,
                                 "updates": t_updates,
                                 "target_text": t.get("target_text"),
                                 "reasoning": t.get("reasoning", "")
@@ -1461,6 +1467,18 @@ class QwopusVLMClient:
                             vlm_updates = {}
                         if parsed.get("property") and "value" in parsed:
                             vlm_updates.setdefault(parsed["property"], parsed["value"])
+                        if "text" in parsed:
+                            vlm_updates.setdefault("text", parsed["text"])
+                        if "content" in parsed:
+                            vlm_updates.setdefault("text", parsed["content"])
+                        if "text_content" in vlm_updates:
+                            vlm_updates.setdefault("text", vlm_updates.pop("text_content"))
+                        if "new_text" in vlm_updates:
+                            vlm_updates.setdefault("text", vlm_updates.pop("new_text"))
+
+                        op = parsed.get("operation", "SET_STYLE")
+                        if "text" in vlm_updates and op == "SET_STYLE":
+                            op = "REPLACE_TEXT"
 
                         primary_prop = list(vlm_updates.keys())[0] if vlm_updates else parsed.get("property", "bold")
                         primary_val = vlm_updates.get(primary_prop, parsed.get("value", True))
@@ -1470,7 +1488,7 @@ class QwopusVLMClient:
                             "target_ids": [resolved_tid] if resolved_tid else None,
                             "target_text": parsed.get("target_text"),
                             "target_index": None,
-                            "operation": parsed.get("operation", "SET_STYLE"),
+                            "operation": op,
                             "property": primary_prop,
                             "value": primary_val,
                             "updates": vlm_updates,
@@ -1510,34 +1528,23 @@ class QwopusVLMClient:
             "You are an expert Document Manipulation Engine powered by Qwopus 3.5 9B.\n"
             "Analyze the document visual layout and structural AST elements carefully.\n"
             "Identify target element IDs from the AST (e.g. heading_0_3) without brackets.\n\n"
-            "Output your final plan strictly as a JSON object inside ```json ... ```:\n"
-            "For single-element modifications:\n"
-            "{\n"
-            "  \"target_id\": \"<element_id or null>\",\n"
-            "  \"operation\": \"SET_STYLE\" or \"REPLACE_TEXT\",\n"
-            "  \"property\": \"<bold|italic|underline|font_size|font_family|color|alignment>\",\n"
-            "  \"value\": <new_value>,\n"
-            "  \"updates\": {<property>: <value>},\n"
-            "  \"reasoning\": \"<concise explanation>\"\n"
-            "}\n\n"
+            "Supported Operations:\n"
+            "1. SET_STYLE: For styling changes (bold, italic, underline, font_size, color, alignment, etc.)\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"SET_STYLE\", \"updates\": {<property>: <value>}}\n"
+            "2. REPLACE_TEXT: For editing, rewriting, or replacing text in an existing element (e.g. changing names, values)\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"REPLACE_TEXT\", \"updates\": {\"text\": \"<new_text>\"}}\n"
+            "3. ADD_CONTENT: For generating, writing, or inserting new essays, sections, headings, or body text\n"
+            "   Format: {\"target_id\": null, \"operation\": \"ADD_CONTENT\", \"text\": \"<generated content>\", \"updates\": {\"font_size\": 12}}\n"
+            "4. DELETE_ELEMENT: For removing, deleting, or erasing elements or sections (e.g. 'remove problem statement', 'delete section')\n"
+            "   Format: {\"target_id\": \"<id>\", \"operation\": \"DELETE_ELEMENT\"}\n\n"
             "For compound instructions targeting multiple elements, decompose into a 'tasks' list:\n"
             "{\n"
             "  \"tasks\": [\n"
-            "    {\n"
-            "      \"target_id\": \"<element_id_1>\",\n"
-            "      \"operation\": \"SET_STYLE\",\n"
-            "      \"updates\": {<property>: <value>},\n"
-            "      \"reasoning\": \"<explanation>\"\n"
-            "    },\n"
-            "    {\n"
-            "      \"target_id\": \"<element_id_2>\",\n"
-            "      \"operation\": \"SET_STYLE\",\n"
-            "      \"updates\": {<property>: <value>},\n"
-            "      \"reasoning\": \"<explanation>\"\n"
-            "    }\n"
+            "    {\"target_id\": \"<id1>\", \"operation\": \"SET_STYLE\", \"updates\": { ... }},\n"
+            "    {\"target_id\": \"<id2>\", \"operation\": \"REPLACE_TEXT\", \"updates\": {\"text\": \"...\"}}\n"
             "  ]\n"
             "}\n"
-            "If the user did not specify any target, set target_id to null."
+            "Output your final plan strictly as a JSON object inside ```json ... ```."
         )
 
         user_content = (
@@ -1549,10 +1556,19 @@ class QwopusVLMClient:
         if target_id:
             user_content += f"\nActive User Selection / Context Target ID: {target_id}"
 
-        image = self._normalize_pil_image(image)
-        buffered = BytesIO()
-        image.save(buffered, format="JPEG", quality=85)
-        img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+        if image is not None:
+            image = self._normalize_pil_image(image)
+            buffered = BytesIO()
+            image.save(buffered, format="JPEG", quality=85)
+            img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+            user_msg_content = [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                {"type": "text", "text": user_content}
+            ]
+        else:
+            user_msg_content = [
+                {"type": "text", "text": user_content}
+            ]
 
         payload = {
             "model": "qwopus",
@@ -1560,10 +1576,7 @@ class QwopusVLMClient:
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-                        {"type": "text", "text": user_content}
-                    ]
+                    "content": user_msg_content
                 }
             ],
             "temperature": 0.1,
@@ -1659,9 +1672,20 @@ class QwopusVLMClient:
                     t_updates = {}
                 if t.get("property") and "value" in t:
                     t_updates.setdefault(t["property"], t["value"])
+                if "text" in t:
+                    t_updates.setdefault("text", t["text"])
+                if "content" in t:
+                    t_updates.setdefault("text", t["content"])
+                if "text_content" in t_updates:
+                    t_updates.setdefault("text", t_updates.pop("text_content"))
+                if "new_text" in t_updates:
+                    t_updates.setdefault("text", t_updates.pop("new_text"))
+                op = t.get("operation", "SET_STYLE")
+                if "text" in t_updates and op == "SET_STYLE":
+                    op = "REPLACE_TEXT"
                 cleaned_tasks.append({
                     "target_id": c_id,
-                    "operation": t.get("operation", "SET_STYLE"),
+                    "operation": op,
                     "updates": t_updates,
                     "target_text": t.get("target_text"),
                     "reasoning": t.get("reasoning", "")
@@ -1682,6 +1706,14 @@ class QwopusVLMClient:
             model_updates = {}
         if parsed.get("property") and "value" in parsed:
             model_updates.setdefault(parsed["property"], parsed["value"])
+        if "text" in parsed:
+            model_updates.setdefault("text", parsed["text"])
+        if "content" in parsed:
+            model_updates.setdefault("text", parsed["content"])
+        if "text_content" in model_updates:
+            model_updates.setdefault("text", model_updates.pop("text_content"))
+        if "new_text" in model_updates:
+            model_updates.setdefault("text", model_updates.pop("new_text"))
 
         raw_tid = parsed.get("target_id")
         clean_tid = None
@@ -1690,9 +1722,13 @@ class QwopusVLMClient:
             if clean_tid.lower() in ("null", "none", "", "undefined"):
                 clean_tid = None
 
+        op = parsed.get("operation", "SET_STYLE")
+        if "text" in model_updates and op == "SET_STYLE":
+            op = "REPLACE_TEXT"
+
         final_plan = {
             "target_id": clean_tid or target_id,
-            "operation": parsed.get("operation", "SET_STYLE"),
+            "operation": op,
             "property": parsed.get("property") or (list(model_updates.keys())[0] if model_updates else "bold"),
             "value": parsed.get("value") if "value" in parsed else (list(model_updates.values())[0] if model_updates else True),
             "updates": model_updates,

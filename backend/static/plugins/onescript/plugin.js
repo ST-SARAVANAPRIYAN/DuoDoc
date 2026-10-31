@@ -442,10 +442,36 @@
         }
     };
 
+    // Deduplication & Debounce State
+    var _executedActionIds = {};
+    var _lastActionSig = null;
+    var _lastActionTimestamp = 0;
+
     // Core Document Action Execution Engine
     function executeAction(payload) {
         if (!payload) return;
-        Asc.scope.payload = payload;
+        var p = (payload && payload.data) ? payload.data : payload;
+
+        // 1. ActionId deduplication gate (strict uniqueness per frontend dispatch)
+        if (p.actionId) {
+            if (_executedActionIds[p.actionId]) {
+                console.log("[OneScript Bridge] Deduplicating actionId:", p.actionId);
+                return;
+            }
+            _executedActionIds[p.actionId] = Date.now();
+        }
+
+        // 2. Debounce rapid identical actions within 350ms
+        var sig = [p.action, p.targetId, p.targetText, p.value, p.newText, JSON.stringify(p.updates || {})].join("|");
+        var now = Date.now();
+        if (_lastActionSig === sig && (now - _lastActionTimestamp) < 350) {
+            console.log("[OneScript Bridge] Debouncing rapid repeated action:", sig);
+            return;
+        }
+        _lastActionSig = sig;
+        _lastActionTimestamp = now;
+
+        Asc.scope.payload = p;
 
         window.Asc.plugin.callCommand(function() {
             var oDocument = Api.GetDocument();
@@ -822,32 +848,91 @@
                     var lowerPhrase = cleanPhrase.toLowerCase();
                     var words = lowerPhrase.split(/[^a-z0-9]+/).filter(function(w) { return w.length >= 2; });
 
-                    // A. Direct full-phrase search in document via doc.Search
+                    // A. Direct full-phrase search in document via doc.Search with Disambiguation Scoring
+                    var isHeadingTarget = param.targetType === "heading" || (param.targetId && param.targetId.indexOf("heading") !== -1);
                     try {
                         var docMatches = doc.Search(cleanPhrase, false);
                         if (docMatches && docMatches.length > 0) {
-                            var mRange = docMatches[0];
-                            var mPara = mRange.GetParagraph ? mRange.GetParagraph(0) : null;
-                            return { range: mRange, paragraph: mPara, index: null };
+                            var bestMatch = null;
+                            var bestMatchScore = -100;
+                            for (var m = 0; m < docMatches.length; m++) {
+                                var mRange = docMatches[m];
+                                var mPara = mRange.GetParagraph ? mRange.GetParagraph(0) : null;
+                                if (!mPara) continue;
+                                var pRawText = (mPara.GetText ? mPara.GetText() : "").replace(/[\t\r\n]+/g, " ").trim();
+                                var pRawLower = pRawText.toLowerCase();
+
+                                var mScore = 10;
+                                if (pRawLower === lowerPhrase) {
+                                    mScore += 100;
+                                }
+                                if (pRawText === cleanPhrase) {
+                                    mScore += 50;
+                                }
+                                if (isHeadingTarget) {
+                                    if (pRawText.length < 60) mScore += 50;
+                                    else mScore -= 40;
+                                } else {
+                                    if (Math.abs(pRawText.length - cleanPhrase.length) < 25) mScore += 25;
+                                }
+
+                                if (mScore > bestMatchScore) {
+                                    bestMatchScore = mScore;
+                                    bestMatch = { range: mRange, paragraph: mPara, index: null, pText: pRawText };
+                                }
+                            }
+
+                            if (bestMatch && bestMatchScore > 0) {
+                                var fullElRange = getSafeRange(bestMatch.paragraph);
+                                if (isHeadingTarget || (param.targetText && Math.abs(param.targetText.length - bestMatch.pText.length) < 25)) {
+                                    return { range: fullElRange, paragraph: bestMatch.paragraph, index: null };
+                                }
+                                return { range: bestMatch.range, paragraph: bestMatch.paragraph, index: null };
+                            }
                         }
                     } catch(e) {}
 
-                    // B. Exact substring search inside each paragraph (handles tab separation like "NAME\t: SARAVANA")
+                    // B. Exact substring search inside each paragraph with disambiguation scoring
+                    var bestParaMatch = null;
+                    var bestParaScore = -100;
+
                     for (var i = 0; i < allParas.length; i++) {
                         var curP = allParas[i];
                         var pText = curP.GetText();
                         if (!pText) continue;
-                        var pNorm = pText.replace(/[\t\r\n]+/g, " ").trim().toLowerCase();
+                        var pNorm = pText.replace(/[\t\r\n]+/g, " ").trim();
+                        var pNormLower = pNorm.toLowerCase();
 
-                        if (pNorm.indexOf(lowerPhrase) !== -1 || (lowerPhrase.length >= 6 && pNorm.indexOf(lowerPhrase.substring(0, Math.min(30, lowerPhrase.length))) !== -1)) {
-                            try {
-                                var inParaMatch = curP.Search(cleanPhrase, false);
-                                if (inParaMatch && inParaMatch.length > 0) {
-                                    return { range: inParaMatch[0], paragraph: curP, index: i };
+                        if (pNormLower.indexOf(lowerPhrase) !== -1 || (lowerPhrase.length >= 6 && pNormLower.indexOf(lowerPhrase.substring(0, Math.min(30, lowerPhrase.length))) !== -1)) {
+                            var pScore = 20;
+                            if (pNormLower === lowerPhrase) pScore += 100;
+                            if (pNorm === cleanPhrase) pScore += 50;
+                            if (isHeadingTarget) {
+                                if (pNorm.length < 60) pScore += 50;
+                                else pScore -= 40;
+                            } else {
+                                if (Math.abs(pNorm.length - cleanPhrase.length) < 25) pScore += 25;
+                            }
+
+                            if (pScore > bestParaScore) {
+                                bestParaScore = pScore;
+                                try {
+                                    var inParaMatch = curP.Search(cleanPhrase, false);
+                                    var rMatch = (inParaMatch && inParaMatch.length > 0) ? inParaMatch[0] : getSafeRange(curP);
+                                    bestParaMatch = { range: rMatch, paragraph: curP, index: i, pText: pNorm };
+                                } catch(e) {
+                                    bestParaMatch = { range: getSafeRange(curP), paragraph: curP, index: i, pText: pNorm };
                                 }
-                            } catch(e) {}
-                            return { range: getSafeRange(curP), paragraph: curP, index: i };
+                            }
                         }
+                    }
+
+                    if (bestParaMatch && bestParaScore > 0) {
+                        var fullElRange = getSafeRange(bestParaMatch.paragraph);
+                        if (isHeadingTarget || (param.targetText && Math.abs(param.targetText.length - bestParaMatch.pText.length) < 25)) {
+                            return { range: fullElRange, paragraph: bestParaMatch.paragraph, index: bestParaMatch.index };
+                        }
+                        return bestParaMatch;
                     }
 
                     // C. Token Overlap Scorer (best paragraph matching key words like "NAME", "REG NO", "SARAVANA")
@@ -892,7 +977,7 @@
 
                     if (bestPara && bestScore >= 2) {
                         return {
-                            range: (param.action === "REPLACE_TEXT" || (param.property === "color" && param.targetText && param.targetText.length < 25)) && bestWordRange ? bestWordRange : getSafeRange(bestPara),
+                            range: (param.property === "color" && param.targetText && param.targetText.length < 25 && bestWordRange) ? bestWordRange : getSafeRange(bestPara),
                             paragraph: bestPara,
                             index: bestIndex
                         };
@@ -921,21 +1006,13 @@
                     }
                 }
 
-                // 4. LAST-RESORT FALLBACK: Explicit Numeric Paragraph Index (only if text search yielded nothing)
+                // 4. Explicit Numeric Paragraph Index (only if text search yielded nothing)
                 if (typeof param.paraIndex === "number" && param.paraIndex >= 0 && param.paraIndex < allParas.length) {
                     var para = allParas[param.paraIndex];
                     return { range: getSafeRange(para), paragraph: para, index: param.paraIndex };
                 }
 
-                if (allParas.length > 0) {
-                    for (var i = 0; i < allParas.length; i++) {
-                        if (allParas[i].GetText() && allParas[i].GetText().trim().length > 0) {
-                            return { range: getSafeRange(allParas[i]), paragraph: allParas[i], index: i };
-                        }
-                    }
-                    return { range: getSafeRange(allParas[0]), paragraph: allParas[0], index: 0 };
-                }
-
+                // Strict Abstention: NEVER fall back to allParas[0] / first paragraph!
                 return null;
             }
 
@@ -973,7 +1050,7 @@
                 // 2. REPLACE_TEXT / EDIT_CONTENT
                 else if (action === "REPLACE_TEXT" || action === "EDIT_CONTENT") {
                     var target = locateTarget(oDocument, p);
-                    var newText = p.newText || p.value || "";
+                    var newText = p.newText || p.value || p.text || "";
                     if (target && (target.range || target.paragraph)) {
                         // Sub-string replacement inside paragraph if targetText was found
                         if (target.paragraph && p.targetText) {
@@ -990,6 +1067,24 @@
                                 }
                             }
                         }
+                        // Colon label key-value preservation (e.g. "NAME : SARAVANA" -> "NAME : sardheesh m")
+                        if (target.paragraph) {
+                            var pText = target.paragraph.GetText() || "";
+                            if (pText.indexOf(":") !== -1) {
+                                var prefix = pText.split(":")[0].trim();
+                                var cleanNewText = String(newText).trim();
+                                if (!cleanNewText.toLowerCase().startsWith(prefix.toLowerCase())) {
+                                    cleanNewText = prefix + " : " + cleanNewText;
+                                }
+                                target.paragraph.RemoveAllElements();
+                                target.paragraph.AddText(cleanNewText);
+                                return { success: true, action: action, targetIndex: target.index, replaced: true };
+                            } else {
+                                target.paragraph.RemoveAllElements();
+                                target.paragraph.AddText(String(newText));
+                                return { success: true, action: action, targetIndex: target.index, replaced: true };
+                            }
+                        }
                         var tRange = target.range || getSafeRange(target.paragraph);
                         if (tRange) {
                             tRange.Delete();
@@ -1000,26 +1095,61 @@
                     return { success: false, error: "Target not located" };
                 }
                 // 3. INSERT_PARAGRAPH / ADD_CONTENT
-                else if (action === "INSERT_PARAGRAPH" || action === "ADD_CONTENT") {
-                    var oParagraph = Api.CreateParagraph();
+                else if (action === "INSERT_PARAGRAPH" || action === "ADD_CONTENT" || action === "GENERATE_CONTENT") {
                     var textToInsert = p.text || p.newText || p.value || "";
-                    oParagraph.AddText(textToInsert);
-                    if (p.bold) oParagraph.SetBold(true);
-                    if (p.fontSize) {
-                        var sz = parseInt(p.fontSize, 10);
-                        if (sz < 50) sz = sz * 2;
-                        oParagraph.SetFontSize(sz);
+                    if (!textToInsert) {
+                        return { success: false, error: "No text to insert" };
                     }
-                    oDocument.InsertContent([oParagraph]);
-                    return { success: true, action: action };
+                    var rawParas = String(textToInsert).split(/\n\s*\n|\n/);
+                    var elementsToInsert = [];
+                    for (var pi = 0; pi < rawParas.length; pi++) {
+                        var pText = rawParas[pi].trim();
+                        if (!pText) continue;
+                        var isHeading = pText.startsWith("#") || (pi === 0 && rawParas.length > 1 && pText.length < 80);
+                        var cleanText = pText.replace(/^#+\s*/, "");
+                        var oPara = Api.CreateParagraph();
+                        oPara.AddText(cleanText);
+                        if (isHeading || p.bold) {
+                            try { oPara.SetBold(true); } catch(e) {}
+                        }
+                        if (isHeading) {
+                            try { oPara.SetFontSize(32); } catch(e) {} // 16pt
+                            try { oPara.SetSpacingAfter(200); } catch(e) {}
+                        } else {
+                            var sz = p.fontSize ? parseInt(p.fontSize, 10) : 12;
+                            if (sz < 50) sz = sz * 2;
+                            try { oPara.SetFontSize(sz); } catch(e) {}
+                            try { oPara.SetSpacingAfter(160); } catch(e) {}
+                        }
+                        elementsToInsert.push(oPara);
+                    }
+                    if (elementsToInsert.length > 0) {
+                        oDocument.InsertContent(elementsToInsert);
+                        return { success: true, action: action, count: elementsToInsert.length };
+                    }
+                    return { success: false, error: "Empty paragraphs to insert" };
                 }
                 // 4. DELETE_ELEMENT / DELETE_SELECTION / REMOVE_CONTENT
                 else if (action === "DELETE_ELEMENT" || action === "DELETE_SELECTION" || action === "REMOVE_CONTENT") {
                     var target = locateTarget(oDocument, p);
                     if (target && (target.range || target.paragraph)) {
-                        var delRange = target.range || getSafeRange(target.paragraph);
-                        if (delRange) delRange.Delete();
-                        return { success: true, action: action, targetIndex: target.index };
+                        var deleted = false;
+                        if (target.paragraph && typeof target.paragraph.Delete === "function") {
+                            try {
+                                target.paragraph.Delete();
+                                deleted = true;
+                            } catch(e) {}
+                        }
+                        if (!deleted) {
+                            var delRange = target.range || getSafeRange(target.paragraph);
+                            if (delRange && typeof delRange.Delete === "function") {
+                                try {
+                                    delRange.Delete();
+                                    deleted = true;
+                                } catch(e) {}
+                            }
+                        }
+                        return { success: true, action: action, targetIndex: target.index, deleted: deleted };
                     }
                     return { success: false, error: "Target not located" };
                 }

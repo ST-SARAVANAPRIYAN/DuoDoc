@@ -79,9 +79,9 @@ class GroundingTargetHandler(BaseFormatDirective):
 
         # Also detect unquoted phrase: "color of <phrase> into/to" or "make <phrase> blue"
         if not current_directives.get("target_text") and elements:
-            phrase_match = re.search(r"(?:color|style|font)\s+of\s+([a-zA-Z0-9_\-]+)\s+(?:into|to|in)\s+", instruction, re.IGNORECASE)
+            phrase_match = re.search(r"(?:color|style|font)\s+of\s+(?:the\s+)?([a-zA-Z0-9_\-]+)\s+(?:into|to|in|as)\s+", instruction, re.IGNORECASE)
             if not phrase_match:
-                phrase_match = re.search(r"make\s+([a-zA-Z0-9_\-]+)\s+(?:blue|yellow|red|green|emerald|purple|black|white)", instruction, re.IGNORECASE)
+                phrase_match = re.search(r"make\s+(?:the\s+)?([a-zA-Z0-9_\-]+)\s+(?:blue|yellow|red|green|emerald|purple|black|white)", instruction, re.IGNORECASE)
             if phrase_match:
                 cand = phrase_match.group(1).strip()
                 for el in elements:
@@ -91,22 +91,59 @@ class GroundingTargetHandler(BaseFormatDirective):
                         match_idx = el.text.lower().find(cand.lower())
                         current_directives["target_text"] = el.text[match_idx : match_idx + len(cand)]
                         break
+                if not current_directives.get("target_text"):
+                    current_directives["target_text"] = cand
 
-        # E. Form Field & Document Label Grounding (supports single and compound: "name , reg no", "department and topic")
+        # E. Form Field & Document Label Grounding with Disambiguation Scoring & Section Scoping
         label_keywords = [
             "registration number", "register number", "reg no", "reg_no", "regno",
             "name", "department", "dept", "topic", "date", "problem statement",
             "proposed solution", "methodology", "conclusion", "threats to validity"
         ]
         if elements:
+            is_heading_req = any(h in inst_lower for h in ("heading", "header", "title"))
+            is_section_req = "section" in inst_lower
+
             for kw in label_keywords:
                 if re.search(r"\b" + re.escape(kw) + r"\b", inst_lower):
-                    for el in elements:
-                        el_lower = el.text.lower()
+                    best_el = None
+                    best_score = -100
+                    best_idx = -1
+                    for idx, el in enumerate(elements):
+                        el_text = el.text.strip()
+                        el_lower = el_text.lower()
+                        clean_el_lower = re.sub(r"[^a-z0-9\s]", "", el_lower).strip()
+
                         if kw in el_lower or (kw == "name" and re.search(r"\bname\b", el_lower)):
-                            if el.id not in collected_target_ids:
-                                collected_target_ids.append(el.id)
-                            break
+                            score = 10
+                            if el_lower == kw or clean_el_lower == kw:
+                                score += 100
+                            if el.type == "heading":
+                                score += 50
+                            if is_heading_req:
+                                if el.type == "heading":
+                                    score += 60
+                                else:
+                                    score -= 80
+                            if score > best_score:
+                                best_score = score
+                                best_el = el
+                                best_idx = idx
+
+                    if best_el and best_score > 0:
+                        if is_section_req and not is_heading_req and best_el.type == "heading":
+                            sec_ids = [best_el.id]
+                            for next_el in elements[best_idx + 1:]:
+                                if next_el.type == "heading":
+                                    break
+                                sec_ids.append(next_el.id)
+                            collected_target_ids.extend(sec_ids)
+                        else:
+                            collected_target_ids.append(best_el.id)
+                        if not current_directives.get("target_text"):
+                            current_directives["target_text"] = best_el.text.strip().split("\n")[0]
+                        current_directives["target_index"] = best_idx
+                        break
 
         # F. Target ID via numeric or ordinal paragraph matching
         if not collected_target_ids and elements:
@@ -141,6 +178,8 @@ class GroundingTargetHandler(BaseFormatDirective):
                         break
 
             if not collected_target_ids:
+                is_heading_req = any(h in inst_lower for h in ("heading", "header", "title"))
+                is_section_req = "section" in inst_lower
                 for kw in (
                     "problem statement", "threats to validity", "threat to validity",
                     "ethical consideration", "ethical considerations", "introduction",
@@ -149,13 +188,40 @@ class GroundingTargetHandler(BaseFormatDirective):
                     "discussion", "future scope", "future work"
                 ):
                     if kw in inst_lower:
+                        best_el = None
+                        best_score = -100
+                        best_idx = -1
                         for idx, el in enumerate(elements):
-                            if kw in el.text.lower():
-                                collected_target_ids.append(el.id)
-                                current_directives["target_index"] = idx
-                                current_directives["target_text"] = el.text
-                                break
-                        if collected_target_ids:
+                            el_text = el.text.strip()
+                            el_lower = el_text.lower()
+                            clean_el_lower = re.sub(r"[^a-z0-9\s]", "", el_lower).strip()
+
+                            if kw in el_lower:
+                                score = 10
+                                if el_lower == kw or clean_el_lower == kw:
+                                    score += 100
+                                if el.type == "heading":
+                                    score += 50
+                                if is_heading_req:
+                                    if el.type == "heading": score += 60
+                                    else: score -= 80
+                                if score > best_score:
+                                    best_score = score
+                                    best_el = el
+                                    best_idx = idx
+
+                        if best_el and best_score > 0:
+                            if is_section_req and not is_heading_req and best_el.type == "heading":
+                                sec_ids = [best_el.id]
+                                for next_el in elements[best_idx + 1:]:
+                                    if next_el.type == "heading":
+                                        break
+                                    sec_ids.append(next_el.id)
+                                collected_target_ids.extend(sec_ids)
+                            else:
+                                collected_target_ids.append(best_el.id)
+                            current_directives["target_index"] = best_idx
+                            current_directives["target_text"] = best_el.text.strip().split("\n")[0]
                             break
 
         # Consolidate target IDs

@@ -108,6 +108,8 @@ def get_manipulation_tool_registry() -> DocumentToolRegistry:
         from agent.tools.manipulation.locate_element_tool import LocateElementTool
         from agent.tools.manipulation.apply_style_tool import ApplyStyleTool
         from agent.tools.manipulation.replace_text_tool import ReplaceTextTool
+        from agent.tools.manipulation.insert_content_tool import InsertContentTool
+        from agent.tools.manipulation.delete_element_tool import DeleteElementTool
         from agent.tools.manipulation.inspect_geometry_tool import InspectGeometryTool
         from agent.tools.manipulation.compensatory_reflow_tool import CompensatoryReflowTool
         from agent.tools.manipulation.verify_mutation_tool import VerifyMutationTool
@@ -115,6 +117,8 @@ def get_manipulation_tool_registry() -> DocumentToolRegistry:
         _MANIPULATION_REGISTRY.register(LocateElementTool())
         _MANIPULATION_REGISTRY.register(ApplyStyleTool())
         _MANIPULATION_REGISTRY.register(ReplaceTextTool())
+        _MANIPULATION_REGISTRY.register(InsertContentTool())
+        _MANIPULATION_REGISTRY.register(DeleteElementTool())
         _MANIPULATION_REGISTRY.register(InspectGeometryTool())
         _MANIPULATION_REGISTRY.register(CompensatoryReflowTool())
         _MANIPULATION_REGISTRY.register(VerifyMutationTool())

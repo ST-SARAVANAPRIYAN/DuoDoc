@@ -12,6 +12,7 @@ from .typography import TypographyDirectiveHandler
 from .paragraph import ParagraphDirectiveHandler
 from .colors import ColorDirectiveHandler, COLOR_DIRECTIVE_MAP
 from .clear import ClearFormatDirectiveHandler
+from .delete import DeleteDirectiveHandler
 
 
 class FormattingRegistry:
@@ -20,6 +21,7 @@ class FormattingRegistry:
     def __init__(self):
         self.grounding_handler = GroundingTargetHandler()
         self.handlers: List[BaseFormatDirective] = [
+            DeleteDirectiveHandler(),
             TypographyDirectiveHandler(),
             ParagraphDirectiveHandler(),
             ColorDirectiveHandler(),

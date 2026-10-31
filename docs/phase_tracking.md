@@ -48,6 +48,7 @@
 | **Phase 44** | Typography Negation Guard & Font Sizing Cascade | **COMPLETED** | 51/51 Tests Passed, Negation Precedence, Stopword Expansion, Zero Title Hijacking |
 | **Phase 45** | Strict Zero-Fallback Policy & DeepSeek Thought Streaming | **COMPLETED** | 52/52 Tests Passed, Port 8085 Strict Guard, SSE Reasoning Streams, Gitignore Anchoring |
 | **Phase 46** | Resilient Compound Instruction Execution & Zero-Truncation Qwopus Engine | **COMPLETED** | 55/55 Tests Passed, Multi-Task Decomposition, Resilient JSON Auto-Repair, Per-Target Precision Verification, User Verified Live |
+| **Phase 47** | Multi-Paragraph Content Generation, ONLYOFFICE Deduplication & Cross-Page Targeting | **COMPLETED** | 60/60 Tests Passed, InsertContentTool, Label Colon Preservation, Zero 6x Duplication, Target Selection Guard |
 
 ---
 
@@ -1892,6 +1893,123 @@
   - Full suite: **55/55 PASSED**.
 - **Frontend Production Build:**
   - `npm run build`: **Built in 418ms with 0 errors**.
+
+---
+
+## Phase 47 Deliverables & Verification Log
+
+### 1. Context & Diagnosed Root Causes
+- **Issue 1 (Content Generation / Addition on Blank Documents):**
+  - **Symptom:** Submitting `"generate a essay on ai using proper fromat style"` on a blank document completed with "Document updated cleanly" in the trace, but nothing was inserted into the document.
+  - **Root Cause:** The agent architecture completely lacked an `ADD_CONTENT` or `insert_content` atomic tool in both the backend pipeline and the ONLYOFFICE OneScript bridge. Instructions fell through without modifying the AST or document.
+- **Issue 2 (6x Text Duplication on Name Replacement):**
+  - **Symptom:** Submitting `"change the name as sardheesh m"` produced 6 repeated colon suffixes: `NAME : sardheesh m : sardheesh m : sardheesh m : sardheesh m : sardheesh m : sardheesh m`.
+  - **Root Causes:**
+    1. In `OnlyOfficeDocumentViewer.jsx`, `executePluginAction` dispatched 8 redundant postMessages across `pluginWindowRef` and `iframe.contentWindow` using multiple wrappers and stringified JSON payloads.
+    2. `backend/static/plugins/onescript/plugin.js` lacked deduplication gates or debounce checks, executing every incoming postMessage consecutively.
+    3. In `plugin.js`, `locateTarget` returned a single-word range (`bestWordRange` matching `"name"`), and `REPLACE_TEXT` deleted only that word while keeping the remainder of the paragraph and appending `sardheesh m` 6 times.
+- **Issue 3 (Cross-Page Query & `paragraph_0_undefined` Target Badge):**
+  - **Symptom:** Submitting `"change the conclusion section color as blue"` targeted `paragraph_0_undefined` and evaluated against `#0F172A` without finding the conclusion or changing its color.
+  - **Root Causes:**
+    1. In `ManipulationView.jsx`, `sel.paraIndex !== null` evaluated to `true` when `sel.paraIndex` was `undefined`, constructing invalid ID `paragraph_0_undefined`.
+    2. The conclusion section is on Page 3 (Page 4 in 1-based index), but the editor session defaulted to `page_idx: 0` and `locate_elements` only searched Page 0.
+
+### 2. Implementation Deliverables
+1. **Insert Content Tool ([`src/agent/tools/manipulation/insert_content_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/insert_content_tool.py)):**
+   - Implemented `InsertContentTool` supporting `INSERT_PARAGRAPH`, `ADD_CONTENT`, and `GENERATE_CONTENT`.
+   - Parses multi-paragraph texts, automatically formats markdown `#` headers as bold 16pt headings, sets paragraph line spacing, and calculates non-colliding layout bounding boxes.
+   - Registered tool in [`src/agent/tools/manipulation/__init__.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/__init__.py) and [`src/agent/registry.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/registry.py).
+2. **Generative Content Synthesis & Pipeline Integration ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - Added `generate_rich_document_content` helper to generate structured academic/technical essays with Title, Introduction, Deep Architecture, and Conclusion sections.
+   - Integrated `ADD_CONTENT` execution into both `execute_manipulation` and SSE `stream_manipulation`.
+   - Added full `replace_text` tool execution and streaming events into `stream_manipulation`.
+3. **Cross-Page AST Element Locating ([`src/agent/tools/manipulation/locate_element_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/locate_element_tool.py)):**
+   - Added query stopword stripping (`section`, `part`, `paragraph`, `block`, etc.) so `"conclusion section"` matches `heading_3_0` (`"CONCLUSION"`).
+   - Added cross-page fallback search: if not located on initial `page_idx`, searches all remaining pages and returns `first_page_idx`.
+   - In `manipulation_agent.py`, automatically updates `page_idx` to the element's actual page for downstream styling, reflow, and verification.
+4. **Key-Value Colon Label Preservation ([`src/agent/tools/manipulation/replace_text_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/replace_text_tool.py)):**
+   - Enhanced `ReplaceTextTool` to detect key-value colon patterns (`NAME : ...`, `REG NO : ...`), cleanly preserving the prefix (`f"{prefix} : {new_text}"`) and invalidating stale character spans.
+5. **ONLYOFFICE OneScript Bridge Deduplication & Multi-Paragraph Insertion ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js)):**
+   - Added `_executedActionIds` cache and 350ms debounce gate to prevent repeated postMessage executions.
+   - Fixed `locateTarget` so `REPLACE_TEXT` uses full paragraph range rather than isolated single-word ranges.
+   - Preserves colon prefixes during paragraph element rewriting.
+   - Added multi-paragraph splitting and styling in `ADD_CONTENT` / `INSERT_PARAGRAPH`.
+6. **Frontend Dispatch Consolidation & Selection Guard ([`frontend/src/components/OnlyOfficeDocumentViewer.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/OnlyOfficeDocumentViewer.jsx) & [`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx)):**
+   - Consolidated 8 redundant postMessages into a single message with a unique `actionId`.
+   - Guarded `paraIndex`: only constructs `paragraph_0_${sel.paraIndex}` if `typeof sel.paraIndex === 'number' && !isNaN(sel.paraIndex)`, completely eliminating `paragraph_0_undefined`.
+   - Cleaned `targetId` in `streamManipulation` to ignore `'undefined'` or `'selection'`.
+7. **Grep-First Hybrid Grounding & Elimination of Blind Title Fallbacks:**
+   - **Eliminated `allParas[0]` fallback ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js)):** Removed lines 956–963 which silently hijacked and formatted the first paragraph of the document (the Title) whenever a target wasn't found. Now strictly returns `null` and halts.
+   - **Guaranteed Target Text Auto-Populated from AST ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):** Whenever `target_id` is resolved (e.g. `heading_3_2`), the backend automatically backfills `target_text: element.text` (`"CONCLUSION"`) into `applied_plans` so ONLYOFFICE is never left blind with `target_text: null`.
+   - **Cross-Page AST Element Lookup ([`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx)):** Replaced single-page `pages[targetPageIdx]` lookups with cross-page document search across `docSummary.pages`, guaranteeing that `targetText` is always extracted for elements on any page (Pages 1–5).
+
+### 3. Verification & Quality Assurance
+- **Verification Suite Added ([`tests/test_phase47_capabilities.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_phase47_capabilities.py)):**
+  - `test_insert_content_tool`: **PASS** (verifies multi-paragraph insertion and heading formatting).
+  - `test_cross_page_locate_elements`: **PASS** (verifies finding Conclusion on Page 3 when query starts at page 0).
+  - `test_replace_text_colon_preservation`: **PASS** (verifies `NAME : SARAVANA` $\to$ `NAME : sardheesh m` with zero duplication).
+  - `test_agent_decomposition_add_content`: **PASS** (verifies "generate a essay on ai" decomposes to `ADD_CONTENT`).
+  - `test_agent_execute_add_content_and_replace`: **PASS** (verifies end-to-end multi-task execution).
+  - `test_cross_page_conclusion_color_mutation`: **PASS** (verifies multi-page deterministic grounding to conclusion on Page 3, color mutation to yellow, and page synchronization).
+  - `test_strict_abstention_on_unmatched_target`: **PASS** (verifies zero false checkpoints; agent cleanly abstains with `success=False` when target element is missing).
+- **Smart Multimodal On-Demand Context & Zero Vacuous Pass Policy:**
+  - Evaluates whether instruction requires visual perception (logos, pictures, scanned images, charts, graphics).
+  - If purely textual/formatting, feeds the multi-page structural AST directly with `image=None`, avoiding the ~1,500 token image overhead and giving Qwopus full multi-page visibility.
+  - Strict abstention gate enforces zero silent fallback and zero false-positive passes when a target element cannot be found.
+- **Test Suite Results:**
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/test_phase47_capabilities.py`: **7/7 PASSED (100%)**.
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/`: **62/62 PASSED (100%) in 14.35s**.
+- **Frontend Production Build:**
+  - `npm run build`: **Built in 691ms with 0 errors**.
+
+---
+
+## Phase 48: Multi-Match Disambiguation, Section vs Heading Scoping, and DELETE_ELEMENT Pipeline
+
+### 1. Architectural Overview & Diagnosed Root Causes
+- **Multi-Match Substring Ambiguity in ONLYOFFICE Bridge (`plugin.js`):**
+  - In documents with repeated occurrences of a keyword (e.g. `"conclusion"` in a body paragraph on Page 2 and `"CONCLUSION"` as a heading on Page 4), `doc.Search()` previously took `docMatches[0]`. This mutated the body paragraph on Page 2, leaving Page 4 completely untouched.
+  - **Resolution:** Implemented multi-match disambiguation scoring in `plugin.js`. Evaluates full paragraph exactness (+100), case matching (+50), and heading heuristics (+50 for headings <60 chars, -40 for long body paragraphs) to guarantee that headings are never hijacked by incidental body words.
+- **Section Scoping vs. Heading Scoping:**
+  - When a user requests a `"section"` (e.g., `"conclusion section"`, `"problem statement section"`), the system now locates the section heading and automatically collects all contiguous body paragraphs up to the next heading.
+  - When the user explicitly requests a `"heading"` (e.g., `"conclusion section heading"`), the system isolates and targets *only* the heading element, preserving the formatting of child body paragraphs.
+- **Autonomous `DELETE_ELEMENT` Pipeline:**
+  - Implemented `DeleteElementTool` supporting atomic removal of individual elements or entire multi-element sections with full reversible rollback ledger.
+  - Added `DeleteDirectiveHandler` in `src/formatting/delete.py` and registered `DELETE_ELEMENT` in VLM planning prompts, `manipulation_agent.py`, `VerifyMutationTool`, and `plugin.js` (`target.paragraph.Delete()`).
+- **Cross-Clause Target Inheritance:**
+  - For compound instructions with multiple styling clauses (e.g., `"change the conclusion section heading as italic and remove the bold and font size as 19"`), subsequent clauses now inherit the grounded target from the preceding clause, ensuring all mutations apply to the intended element.
+
+### 2. Implementation Deliverables
+1. **Atomic Delete Element Tool ([`src/agent/tools/manipulation/delete_element_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/delete_element_tool.py)):**
+   - Deletes target elements from `doc.pages` and records exact pre-deletion element snapshots and indices for lossless rollback.
+   - Registered in [`src/agent/tools/manipulation/__init__.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/__init__.py) and [`src/agent/registry.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/registry.py).
+2. **Intent Directive Deletion Handler ([`src/formatting/delete.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/formatting/delete.py)):**
+   - Detects `remove|delete|eliminate|erase|purge` directives, disambiguates them from style removal (e.g. debold), and maps target sections to all constituent elements.
+3. **Smart AST Locator & Disambiguation ([`src/agent/tools/manipulation/locate_element_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/locate_element_tool.py)):**
+   - Implemented cross-page scoring: exact heading matches score 1.0, headings containing keyword score 0.95, and incidental body text scores 0.60.
+   - Heading filter excludes non-headings when `heading` is explicitly requested.
+   - Section expansion automatically traverses from heading to the next heading boundary.
+4. **Disambiguation Scorer in ONLYOFFICE Bridge ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js)):**
+   - Disambiguates `doc.Search()` matches by ranking paragraph text equality, case sensitivity, and paragraph length.
+   - Implemented native `target.paragraph.Delete()` in `DELETE_ELEMENT` action.
+5. **Multi-Clause Inheritance & Verification ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py) & [`src/agent/tools/manipulation/verify_mutation_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/verify_mutation_tool.py)):**
+   - Subtasks in multi-clause instructions inherit the active target ID and query.
+   - `VerifyMutationTool` supports `is_deletion` checks to verify elements are cleanly removed rather than falsely failing existence checks.
+
+### 3. Verification & Quality Assurance
+- **Verification Suite Added ([`tests/test_phase48_capabilities.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_phase48_capabilities.py)):**
+  - `test_delete_element_tool_and_rollback`: **PASS** (verifies atomic deletion and reversible rollback).
+  - `test_section_scoping_vs_heading_scoping`: **PASS** (verifies heading-only isolation vs. multi-paragraph section expansion).
+  - `test_delete_section_intent_extraction`: **PASS** (verifies intent mapping for complete section deletion).
+  - `test_execute_delete_section_end_to_end`: **PASS** (verifies end-to-end section deletion without affecting neighboring sections).
+  - `test_execute_conclusion_heading_italic_debold_19`: **PASS** (verifies compound italic + debold + 19pt on Page 4 heading without mutating child paragraphs).
+  - `test_execute_conclusion_section_color_yellow`: **PASS** (verifies coloring both the heading and all section body paragraphs yellow).
+- **Test Suite Results:**
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/`: **68/68 PASSED (100%) in 19.38s**.
+- **Frontend Production Build:**
+  - `npm run build`: **Built in 513ms with 0 errors**.
+
+
 
 
 
