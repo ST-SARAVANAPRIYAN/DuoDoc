@@ -27,9 +27,9 @@ function AppContent() {
       .catch((err) => console.warn('Backend status check:', err));
   }, []);
 
-  const handleSelectDocument = (doc) => {
+  const handleSelectDocument = (doc, mode = 'understanding') => {
     setSelectedDocument(doc);
-    setActiveTab('understanding');
+    setActiveTab(mode);
   };
 
   const handleBackToLibrary = () => {
@@ -87,7 +87,11 @@ function AppContent() {
         )}
 
         {activeTab === 'manipulation' && (
-          <ManipulationView activeEngine={activeEngine} />
+          <ManipulationView
+            activeEngine={activeEngine}
+            selectedDocument={selectedDocument}
+            onBackToLibrary={handleBackToLibrary}
+          />
         )}
 
         {activeTab === 'login' && (

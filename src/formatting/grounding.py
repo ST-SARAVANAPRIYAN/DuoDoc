@@ -165,25 +165,34 @@ class GroundingTargetHandler(BaseFormatDirective):
             current_directives["target_ids"] = unique_target_ids
             current_directives["confidence"] = 0.99
 
-        # Unquoted keyword matching fallback
+        # Unquoted keyword matching fallback (strict stopword filtering to prevent false positive element hijacking)
         if not current_directives.get("target_id") and elements:
             stopwords = {
-                "make", "change", "set", "the", "a", "an", "into", "to", "as", "with",
-                "color", "colour", "font", "size", "style", "format", "bold", "italic", "underline",
+                "make", "change", "set", "the", "a", "an", "into", "to", "as", "with", "from", "for", "on", "in", "of", "at", "by",
+                "color", "colour", "font", "size", "style", "format", "formatting", "bold", "italic", "underline", "underlined", "strikethrough",
                 "center", "centre", "left", "right", "justify", "align", "alignment", "alginment", "algined",
-                "yellow", "red", "blue", "green", "emerald", "purple", "white", "black", "orange"
+                "yellow", "red", "blue", "green", "emerald", "purple", "white", "black", "orange",
+                "remove", "clear", "delete", "turn", "off", "on", "disable", "enable", "add", "put", "apply", "please", "can", "you",
+                "this", "that", "these", "those", "it", "its", "all", "any", "some", "every",
+                "text", "element", "word", "words", "line", "lines", "paragraph", "heading", "content", "document", "page", "section",
+                "increase", "decrease", "bigger", "smaller", "larger", "pt", "px", "points", "pixels", "now", "dont", "not", "without"
             }
-            words = [w for w in re.findall(r"\b[a-zA-Z0-9_\-]+\b", inst_lower) if w not in stopwords and len(w) >= 3]
-            best_el = None
-            best_score = 0
-            for el in elements:
-                t_lower = el.text.lower()
-                score = sum(2 if re.search(r"\b" + re.escape(w) + r"\b", t_lower) else (1 if w in t_lower else 0) for w in words)
-                if score > best_score:
-                    best_score = score
-                    best_el = el
-            if best_el and best_score >= 2:
-                current_directives["target_id"] = best_el.id
+            words = [
+                w for w in re.findall(r"\b[a-zA-Z0-9_\-]+\b", inst_lower)
+                if w not in stopwords and len(w) >= 3 and not w.isdigit()
+            ]
+            if words:
+                best_el = None
+                best_score = 0
+                for el in elements:
+                    t_lower = el.text.lower()
+                    score = sum(2 if re.search(r"\b" + re.escape(w) + r"\b", t_lower) else (1 if w in t_lower else 0) for w in words)
+                    if score > best_score:
+                        best_score = score
+                        best_el = el
+                if best_el and (best_score >= 3 or (len(words) == 1 and best_score >= 2)):
+                    current_directives["target_id"] = best_el.id
+                    current_directives["target_ids"] = [best_el.id]
 
         # Text Replacement Directives
         rep_match = re.search(

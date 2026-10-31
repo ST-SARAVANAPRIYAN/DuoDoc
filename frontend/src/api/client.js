@@ -176,6 +176,117 @@ export async function streamQA({
   }
 }
 
+export async function streamManipulation({
+  documentId,
+  pageIdx = 0,
+  instruction,
+  targetId = null,
+  targetText = null,
+  properties = null,
+  engine = 'manipulation-agent',
+  renderEngine = 'canvas',
+  abortSignal,
+  onThoughtDelta,
+  onTaskDecomposition,
+  onAgentStep,
+  onDone,
+  onError,
+}) {
+  try {
+    const res = await fetch(`${API_BASE}/intelligence/manipulate/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        document_id: documentId,
+        page_idx: pageIdx,
+        instruction,
+        target_id: targetId,
+        target_text: targetText,
+        properties: properties,
+        engine,
+        render_engine: renderEngine,
+      }),
+      signal: abortSignal,
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Streaming manipulation failed');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data: ')) continue;
+        const dataStr = trimmed.slice(6).trim();
+        if (dataStr === '[DONE]') continue;
+
+        let payload;
+        try {
+          payload = JSON.parse(dataStr);
+        } catch (parseErr) {
+          console.debug('SSE chunk parse info:', parseErr);
+          continue;
+        }
+
+        if (payload.type === 'thought_delta') {
+          if (onThoughtDelta) onThoughtDelta(payload.delta);
+        } else if (payload.type === 'task_decomposition') {
+          if (onTaskDecomposition) onTaskDecomposition(payload.tasks);
+          if (onThoughtDelta && payload.delta) onThoughtDelta(payload.delta);
+        } else if (payload.type === 'tool_call') {
+          if (onAgentStep) {
+            onAgentStep({
+              type: 'tool_call',
+              tool: payload.tool,
+              args: payload.args || {},
+            });
+          }
+          if (onThoughtDelta) {
+            onThoughtDelta(`\n🛠️ *Invoking tool:* \`${payload.tool}\` ...\n`);
+          }
+        } else if (payload.type === 'tool_result') {
+          if (onAgentStep) {
+            onAgentStep({
+              type: 'tool_result',
+              tool: payload.tool,
+              summary: payload.summary,
+              output: payload.output,
+            });
+          }
+          if (onThoughtDelta) {
+            onThoughtDelta(`*Result:* ${payload.summary}\n`);
+          }
+        } else if (payload.type === 'done') {
+          if (onDone) onDone(payload.result);
+        } else if (payload.type === 'error') {
+          const errObj = new Error(payload.error || 'Model error occurred during execution');
+          if (onError) onError(errObj);
+          else throw errObj;
+          return;
+        }
+      }
+    }
+  } catch (err) {
+    if (err.name === 'AbortError' || abortSignal?.aborted) {
+      console.log('Manipulation stream aborted by user.');
+      return;
+    }
+    if (onError) onError(err);
+    else throw err;
+  }
+}
+
 export async function runManipulation({
   documentId,
   pageIdx = 0,

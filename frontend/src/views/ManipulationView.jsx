@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Edit3, Download, ShieldCheck, CheckCircle, AlertTriangle, ArrowRight,
+  Edit3, Download, ShieldCheck, CheckCircle, CheckCircle2, AlertTriangle, ArrowRight,
   Loader2, Sparkles, RotateCcw, RotateCw, Folder, MousePointer,
   Type, AlignLeft, AlignCenter, AlignRight, Palette, Sliders, Check, X,
   FileText, Send, Bookmark, Eye, EyeOff, Columns, ZoomIn, ZoomOut,
   Maximize2, ArrowLeft, RefreshCw, Layers, History, Undo2, Redo2,
-  Split, HelpCircle, ChevronDown, ChevronUp,
+  Split, HelpCircle, ChevronDown, ChevronUp, Compass, Search, Wrench,
   Bold, Italic, Underline, Strikethrough, AlignJustify, Plus, Minus, Info,
   Subscript, Superscript, CaseSensitive, Eraser, PlusCircle
 } from 'lucide-react';
 import {
-  uploadDocument, fetchDocument, runManipulation,
+  uploadDocument, fetchDocument, runManipulation, streamManipulation,
   undoManipulation, redoManipulation, getCheckpoints, getExportUrl
 } from '../api/client';
 import { getDocuments, createBlankDocument } from '../api/libraryApi';
@@ -48,6 +48,14 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [expandedDetails, setExpandedDetails] = useState({});
+  const [expandedSteps, setExpandedSteps] = useState({});
+
+  const toggleStepExpanded = (stepKey) => {
+    setExpandedSteps((prev) => ({
+      ...prev,
+      [stepKey]: !prev[stepKey],
+    }));
+  };
 
   // Ribbon Formatting State
   const [activeFontFamily, setActiveFontFamily] = useState('LiberationSerif');
@@ -254,7 +262,123 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     };
   }, [highlightChanges, lastMutationResult]);
 
-  // Execute Grounded Manipulation Directive
+  // Handle successful stream completion
+  const handleStreamDone = (res, assistantMsgId, targetPageIdx, promptToSend, checkpointId, checkpointLabel) => {
+    setUndoCount(res.undo_count || 0);
+    setRedoCount(res.redo_count || 0);
+
+    let targetBbox = res.target_bbox;
+    if (!targetBbox && res.target_element_id && docSummary?.pages?.[targetPageIdx]?.elements) {
+      const found = docSummary.pages[targetPageIdx].elements.find((e) => e.id === res.target_element_id);
+      if (found) targetBbox = found.bbox;
+    }
+
+    const mutResult = {
+      ...res,
+      page_idx: targetPageIdx,
+      target_bbox: targetBbox,
+      before_image_url: origPages[targetPageIdx]?.image_url || docSummary?.pages?.[targetPageIdx]?.image_url,
+    };
+
+    setLastMutationResult(mutResult);
+    setViewMode('modified');
+    setHighlightChanges(true);
+
+    // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
+    if (editorEngine === 'onlyoffice' && onlyOfficeRef.current) {
+      const plansToExecute = (res.applied_plans && res.applied_plans.length > 0)
+        ? res.applied_plans
+        : [{
+            target_id: res.target_element_id,
+            target_text: res.target_text,
+            operation: res.operation || 'SET_STYLE',
+            property: res.property || 'bold',
+            value: res.value || true,
+            updates: res.applied_plans?.[0]?.updates || res.updates || {}
+          }];
+
+      plansToExecute.forEach((pPlan, pIdx) => {
+        const targetEl = docSummary?.pages?.[targetPageIdx]?.elements?.find(
+          (e) => e.id === pPlan.target_id
+        );
+        const resolvedTargetText = pPlan.target_text || (pPlan.target_id ? targetEl?.text : null) || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
+        const resolvedUpdates = {
+          ...(pPlan.updates || {}),
+          ...(pPlan.property ? { [pPlan.property]: pPlan.value } : {}),
+        };
+        const resolvedNewText = resolvedUpdates.text || pPlan.value || '';
+
+        onlyOfficeRef.current.executePluginAction({
+          action: pPlan.operation || res.operation || 'SET_STYLE',
+          paraIndex: selectedPassage?.paraIndex ?? res.target_index ?? null,
+          targetText: resolvedTargetText,
+          targetId: pPlan.target_id || res.target_element_id || selectedPassage?.elementId || null,
+          property: pPlan.property || res.property,
+          value: pPlan.value ?? res.value,
+          updates: resolvedUpdates,
+          newText: resolvedNewText,
+          bold: ('bold' in resolvedUpdates)
+            ? (resolvedUpdates.bold === true || String(resolvedUpdates.bold).toLowerCase() === 'true')
+            : ((pPlan.property || res.property) === 'bold' ? (pPlan.value === true || String(pPlan.value).toLowerCase() === 'true') : false),
+          fontSize: (pPlan.property || res.property) === 'font_size' ? pPlan.value : (resolvedUpdates.font_size || null),
+        });
+      });
+    }
+
+    // Update docSummary page image & in-memory element styles
+    if (res.re_rendered_image_url) {
+      setDocSummary((prev) => {
+        if (!prev || !prev.pages) return prev;
+        const updatedPages = [...prev.pages];
+        if (updatedPages[targetPageIdx]) {
+          let updatedElements = updatedPages[targetPageIdx].elements || [];
+          if (res.state_diff?.after && res.target_element_id) {
+            const modifiedStyle = res.state_diff.after;
+            updatedElements = updatedElements.map((el) => {
+              if (el.id === res.target_element_id) {
+                return {
+                  ...el,
+                  style: { ...(el.style || {}), ...modifiedStyle },
+                };
+              }
+              return el;
+            });
+          }
+          updatedPages[targetPageIdx] = {
+            ...updatedPages[targetPageIdx],
+            image_url: res.re_rendered_image_url,
+            elements: updatedElements,
+          };
+        }
+        return { ...prev, pages: updatedPages };
+      });
+    }
+
+    // Scroll viewer to mutated element
+    if (targetBbox && viewerRef.current) {
+      viewerRef.current.scrollToPageAndBbox(targetPageIdx, targetBbox);
+    }
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === assistantMsgId
+          ? {
+              ...m,
+              status: res.success ? 'success' : 'failed',
+              decisionStatus: res.success ? 'pending' : null,
+              text: res.reasoning || (res.success ? 'Mutation applied and verified cleanly.' : 'Execution failed.'),
+              checkpointId,
+              checkpointLabel,
+              manipResult: mutResult,
+              agentSteps: (m.agentSteps || []).map((s) => ({ ...s, status: s.status === 'running' ? 'completed' : s.status })),
+            }
+          : m
+      )
+    );
+    setIsLoading(false);
+  };
+
+  // Execute Grounded Manipulation Directive with Step-by-Step Streaming
   const handleSendMessage = async (instructionText) => {
     const promptToSend = instructionText || inputText;
     if (!promptToSend.trim() || !docSummary) return;
@@ -281,7 +405,32 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    // 2. Initial Running Assistant Message with Step 1 (Planning)
+    const assistantMsgId = `asst-${Date.now()}`;
+    const initialAssistantMsg = {
+      id: assistantMsgId,
+      role: 'assistant',
+      status: 'running',
+      text: '',
+      checkpointId,
+      checkpointLabel,
+      agentSteps: [
+        {
+          id: 'step_plan',
+          phase: 'planning',
+          title: 'Planning & Task Decomposition',
+          tool: 'decompose_instruction',
+          status: 'running',
+          summary: 'Analyzing natural language directive and formulating atomic subtasks...',
+          tasks: [],
+          args: { instruction: promptToSend },
+          expanded: true,
+        }
+      ],
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    setMessages((prev) => [...prev, userMsg, initialAssistantMsg]);
     setInputText('');
     setIsLoading(true);
     setError(null);
@@ -297,139 +446,143 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     setCheckpointsList((prev) => [...prev, newCheckpoint]);
 
     try {
-      const res = await runManipulation({
+      await streamManipulation({
         documentId: docSummary.document_id,
         pageIdx: targetPageIdx,
         instruction: promptToSend,
         targetId: selectedPassage?.elementId || null,
         targetText: selectedPassage?.selectedText || null,
-        engine: activeEngine,
-        renderEngine: 'canvas', // Non-destructive in-place patch
-      });
-
-      setUndoCount(res.undo_count || 0);
-      setRedoCount(res.redo_count || 0);
-
-      // Locate target element bbox for change spotlighting
-      let targetBbox = res.target_bbox;
-      if (!targetBbox && res.target_element_id && docSummary.pages?.[targetPageIdx]?.elements) {
-        const found = docSummary.pages[targetPageIdx].elements.find((e) => e.id === res.target_element_id);
-        if (found) targetBbox = found.bbox;
-      }
-
-      const mutResult = {
-        ...res,
-        page_idx: targetPageIdx,
-        target_bbox: targetBbox,
-        before_image_url: origPages[targetPageIdx]?.image_url || docSummary.pages[targetPageIdx]?.image_url,
-      };
-
-      setLastMutationResult(mutResult);
-      setViewMode('modified');
-      setHighlightChanges(true);
-
-      // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
-      if (editorEngine === 'onlyoffice' && onlyOfficeRef.current) {
-        const plansToExecute = (res.applied_plans && res.applied_plans.length > 0)
-          ? res.applied_plans
-          : [{
-              target_id: res.target_element_id,
-              target_text: res.target_text,
-              operation: res.operation,
-              property: res.property,
-              value: res.value,
-              updates: res.applied_plans?.[0]?.updates || (res.property ? { [res.property]: res.value } : {})
-            }];
-
-        plansToExecute.forEach((pPlan, pIdx) => {
-          const targetEl = docSummary?.pages?.[targetPageIdx]?.elements?.find(
-            (e) => e.id === pPlan.target_id
+        engine: activeEngine || 'qwopus-9b',
+        renderEngine: 'canvas',
+        onThoughtDelta: (delta) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    thought: (m.thought || '') + delta,
+                  }
+                : m
+            )
           );
-          const resolvedTargetText = pPlan.target_text || targetEl?.text || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
-          const resolvedUpdates = {
-            ...(pPlan.updates || {}),
-            ...(pPlan.property ? { [pPlan.property]: pPlan.value } : {}),
-          };
-          const resolvedNewText = resolvedUpdates.text || pPlan.value || '';
+        },
+        onTaskDecomposition: (tasks) => {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              const steps = [...(m.agentSteps || [])];
+              const planIdx = steps.findIndex((s) => s.phase === 'planning');
+              const updatedPlan = {
+                id: 'step_plan',
+                phase: 'planning',
+                title: `Task Decomposition (${tasks.length} Subtask${tasks.length !== 1 ? 's' : ''})`,
+                tool: 'decompose_instruction',
+                status: 'completed',
+                tasks: tasks,
+                summary: `Identified ${tasks.length} atomic subtask(s) from user directive.`,
+                expanded: false,
+              };
+              if (planIdx >= 0) {
+                steps[planIdx] = updatedPlan;
+              } else {
+                steps.unshift(updatedPlan);
+              }
+              return { ...m, agentSteps: steps };
+            })
+          );
+        },
+        onAgentStep: (stepEvt) => {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              const steps = [...(m.agentSteps || [])];
 
-          onlyOfficeRef.current.executePluginAction({
-            action: pPlan.operation || res.operation || 'SET_STYLE',
-            paraIndex: selectedPassage?.paraIndex ?? res.target_index ?? null,
-            targetText: resolvedTargetText,
-            targetId: pPlan.target_id || res.target_element_id || selectedPassage?.elementId || null,
-            property: pPlan.property || res.property,
-            value: pPlan.value ?? res.value,
-            updates: resolvedUpdates,
-            newText: resolvedNewText,
-            bold: ('bold' in resolvedUpdates)
-              ? (resolvedUpdates.bold === true || String(resolvedUpdates.bold).toLowerCase() === 'true')
-              : ((pPlan.property || res.property) === 'bold' ? (pPlan.value === true || String(pPlan.value).toLowerCase() === 'true') : false),
-            fontSize: (pPlan.property || res.property) === 'font_size' ? pPlan.value : (resolvedUpdates.font_size || null),
-          });
-        });
-      }
+              if (stepEvt.type === 'tool_call') {
+                let phase = 'tool';
+                let title = `Execute Tool: ${stepEvt.tool}`;
+                if (stepEvt.tool === 'locate_elements') {
+                  phase = 'searching';
+                  title = `Locating AST Elements: "${stepEvt.args?.query || promptToSend}"`;
+                } else if (stepEvt.tool === 'inspect_geometry') {
+                  phase = 'geometry';
+                  title = `Auditing Layout Geometry (Page ${(stepEvt.args?.page_idx ?? targetPageIdx) + 1})`;
+                } else if (stepEvt.tool === 'apply_style') {
+                  phase = 'applying';
+                  const props = Object.keys(stepEvt.args?.updates || {}).join(', ');
+                  title = `Applying Typography: ${props || 'Style Updates'}`;
+                } else if (stepEvt.tool === 'replace_text') {
+                  phase = 'applying';
+                  title = `Replacing Text in Element "${stepEvt.args?.target_element_id || ''}"`;
+                } else if (stepEvt.tool === 'compensate_reflow') {
+                  phase = 'reflow';
+                  title = `CP-GRE Compensatory Reflow (${stepEvt.args?.strategy || 'balanced'})`;
+                } else if (stepEvt.tool === 'verify_mutation') {
+                  phase = 'verification';
+                  title = 'Closed-Loop Verification & Precision Audit';
+                }
 
-      // Update docSummary page image & in-memory element styles
-      if (res.re_rendered_image_url) {
-        setDocSummary((prev) => {
-          if (!prev || !prev.pages) return prev;
-          const updatedPages = [...prev.pages];
-          if (updatedPages[targetPageIdx]) {
-            let updatedElements = updatedPages[targetPageIdx].elements || [];
-            if (res.state_diff?.after && res.target_element_id) {
-              const modifiedStyle = res.state_diff.after;
-              updatedElements = updatedElements.map((el) => {
-                if (el.id === res.target_element_id) {
-                  return {
-                    ...el,
-                    style: { ...(el.style || {}), ...modifiedStyle },
+                steps.push({
+                  id: `tool_${stepEvt.tool}_${Date.now()}`,
+                  phase,
+                  title,
+                  tool: stepEvt.tool,
+                  status: 'running',
+                  args: stepEvt.args || {},
+                  summary: 'Executing atomic manipulation tool...',
+                  expanded: true,
+                });
+              } else if (stepEvt.type === 'tool_result') {
+                const runningIdx = [...steps].reverse().findIndex((s) => s.tool === stepEvt.tool && s.status === 'running');
+                if (runningIdx >= 0) {
+                  const actualIdx = steps.length - 1 - runningIdx;
+                  steps[actualIdx] = {
+                    ...steps[actualIdx],
+                    status: 'completed',
+                    summary: stepEvt.summary || steps[actualIdx].summary,
+                    output: stepEvt.output,
+                    expanded: false,
                   };
                 }
-                return el;
-              });
-            }
-            updatedPages[targetPageIdx] = {
-              ...updatedPages[targetPageIdx],
-              image_url: res.re_rendered_image_url,
-              elements: updatedElements,
-            };
-          }
-          return { ...prev, pages: updatedPages };
-        });
-      }
+              }
 
-      // Scroll viewer to mutated element
-      if (targetBbox && viewerRef.current) {
-        viewerRef.current.scrollToPageAndBbox(targetPageIdx, targetBbox);
-      }
-
-      // Append Assistant Execution Message with Checkpoint Card
-      const assistantMsg = {
-        id: `asst-${Date.now()}`,
-        role: 'assistant',
-        status: res.success ? 'success' : 'failed',
-        decisionStatus: res.success ? 'pending' : null,
-        text: res.reasoning || (res.success ? 'Mutation applied and verified cleanly.' : 'Execution failed.'),
-        checkpointId,
-        checkpointLabel,
-        manipResult: mutResult,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-
-      setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err) {
-      setError(err.message);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          status: 'error',
-          text: `⚠️ Execution failed: ${err.message}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              return { ...m, agentSteps: steps };
+            })
+          );
+        },
+        onDone: (res) => {
+          handleStreamDone(res, assistantMsgId, targetPageIdx, promptToSend, checkpointId, checkpointLabel);
+        },
+        onError: (err) => {
+          setError(err.message || 'Manipulation failed');
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    status: 'error',
+                    text: `⚠️ Execution failed: ${err.message || 'Stream error'}`,
+                    agentSteps: (m.agentSteps || []).map((s) => ({ ...s, status: s.status === 'running' ? 'failed' : s.status })),
+                  }
+                : m
+            )
+          );
+          setIsLoading(false);
         }
-      ]);
-    } finally {
+      });
+    } catch (err) {
+      setError(err.message || 'Stream dispatch error');
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                status: 'error',
+                text: `⚠️ Execution failed: ${err.message}`,
+                agentSteps: (m.agentSteps || []).map((s) => ({ ...s, status: s.status === 'running' ? 'failed' : s.status })),
+              }
+            : m
+        )
+      );
       setIsLoading(false);
     }
   };
@@ -710,7 +863,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           const targetEl = docSummary?.pages?.[targetPageIdx]?.elements?.find(
             (e) => e.id === pPlan.target_id
           );
-          const resolvedTargetText = pPlan.target_text || targetEl?.text || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
+          const resolvedTargetText = pPlan.target_text || (pPlan.target_id ? targetEl?.text : null) || (pIdx === 0 ? selectedPassage?.selectedText : null) || null;
           const resolvedUpdates = {
             ...(pPlan.updates || {}),
             ...(pPlan.property ? { [pPlan.property]: pPlan.value } : {}),
@@ -1785,6 +1938,153 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                     {/* Assistant Message with Minimal Agent Execution Card */}
                     {msg.role === 'assistant' && (
                       <div className="assistant-message-bubble" style={{ width: '100%' }}>
+                        {/* 1. Structured Step-by-Step Autonomous Agent Feed with Dropdowns */}
+                        {msg.agentSteps && msg.agentSteps.length > 0 && (
+                          <div className="agent-step-feed" style={{ marginBottom: msg.manipResult ? '0.75rem' : '0' }}>
+                            <div style={{ fontSize: '0.68rem', fontFamily: 'var(--font-mono)', fontWeight: 'bold', color: 'var(--accent)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <Sparkles size={11} />
+                              <span>AUTONOMOUS EXECUTION TRACE</span>
+                            </div>
+                            {msg.agentSteps.map((step, sIdx) => {
+                              const stepKey = `${msg.id}_${step.id || sIdx}`;
+                              const isExpanded = expandedSteps[stepKey] ?? (step.status === 'running' || step.expanded);
+                              const isRunning = step.status === 'running';
+                              const isSuccess = step.status === 'completed';
+                              const isFailed = step.status === 'failed' || step.status === 'error';
+
+                              return (
+                                <div
+                                  key={step.id || sIdx}
+                                  className={`step-card ${isRunning ? 'step-card-active' : ''} ${isExpanded ? 'step-card-expanded' : ''}`}
+                                >
+                                  {/* Step Header with Dropdown Accordion Toggle */}
+                                  <div
+                                    className="step-card-header"
+                                    onClick={() => toggleStepExpanded(stepKey)}
+                                    title="Click to toggle process details"
+                                  >
+                                    <div className="step-card-title-group">
+                                      {step.phase === 'planning' && <Compass size={13} className="step-card-icon text-cyan-400" />}
+                                      {step.phase === 'searching' && <Search size={13} className="step-card-icon text-amber-400" />}
+                                      {step.phase === 'geometry' && <Maximize2 size={13} className="step-card-icon text-purple-400" />}
+                                      {step.phase === 'applying' && <Sliders size={13} className="step-card-icon text-emerald-400" />}
+                                      {step.phase === 'reflow' && <Layers size={13} className="step-card-icon text-pink-400" />}
+                                      {step.phase === 'verification' && <ShieldCheck size={13} className="step-card-icon text-emerald-400" />}
+                                      {!['planning', 'searching', 'geometry', 'applying', 'reflow', 'verification'].includes(step.phase) && (
+                                        <Wrench size={13} className="step-card-icon text-cyan-400" />
+                                      )}
+                                      <span className="step-card-title-text font-mono text-xs">{step.title}</span>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                      {isRunning && (
+                                        <span className="step-card-badge badge-running">
+                                          <Loader2 size={10} className="step-spinner" />
+                                          <span>RUNNING</span>
+                                        </span>
+                                      )}
+                                      {isSuccess && (
+                                        <span className="step-card-badge badge-success">
+                                          <Check size={10} />
+                                          <span>DONE</span>
+                                        </span>
+                                      )}
+                                      {isFailed && (
+                                        <span className="step-card-badge badge-error">
+                                          <AlertTriangle size={10} />
+                                          <span>FAIL</span>
+                                        </span>
+                                      )}
+
+                                      <span className="text-[var(--text-dim)] p-0.5">
+                                        {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {/* Collapsible Dropdown Content */}
+                                  {isExpanded && (
+                                    <div className="step-card-body">
+                                      {step.summary && (
+                                        <div style={{ fontSize: '0.73rem', color: 'var(--text)', marginBottom: '0.35rem', fontFamily: 'var(--font-mono)', lineHeight: '1.45' }}>
+                                          {step.summary}
+                                        </div>
+                                      )}
+
+                                      {/* Subtasks decomposition list */}
+                                      {step.tasks && step.tasks.length > 0 && (
+                                        <div style={{ marginTop: '0.45rem', paddingTop: '0.45rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                                          <div style={{ fontSize: '0.65rem', fontFamily: 'var(--font-mono)', color: 'var(--accent)', fontWeight: 'bold', marginBottom: '0.3rem' }}>
+                                            SUBTASK DECOMPOSITION PLAN:
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                            {step.tasks.map((t, tIdx) => (
+                                              <div
+                                                key={t.task_id || tIdx}
+                                                style={{
+                                                  padding: '0.35rem 0.5rem',
+                                                  background: 'var(--panel)',
+                                                  border: '1px solid rgba(255,255,255,0.08)',
+                                                  fontSize: '0.70rem',
+                                                  fontFamily: 'var(--font-mono)',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'space-between',
+                                                  gap: '0.5rem'
+                                                }}
+                                              >
+                                                <span style={{ color: 'var(--heading)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                  {t.intent}
+                                                </span>
+                                                <span style={{ fontSize: '0.62rem', color: 'var(--accent-2)', padding: '0.1rem 0.35rem', background: 'rgba(0,240,255,0.08)', flexShrink: 0 }}>
+                                                  {t.operation || 'SET_STYLE'}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Step arguments / params */}
+                                      {step.args && Object.keys(step.args).length > 0 && (
+                                        <div className="step-param-grid" style={{ marginTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '0.35rem' }}>
+                                          {Object.entries(step.args).map(([k, v]) => (
+                                            <React.Fragment key={k}>
+                                              <span className="step-param-key">{k}:</span>
+                                              <span className="step-param-val">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
+                                            </React.Fragment>
+                                          ))}
+                                        </div>
+                                      )}
+
+                                      {/* Step output / Verification metrics */}
+                                      {step.output && typeof step.output === 'object' && (
+                                        <div style={{ marginTop: '0.4rem', paddingTop: '0.35rem', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '0.70rem', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
+                                          {step.output.verdict && (
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
+                                              <span>Verdict:</span>
+                                              <strong style={{ color: step.output.verdict === 'PASSED' ? '#10B981' : '#EF4444' }}>
+                                                {step.output.verdict}
+                                              </strong>
+                                              {step.output.structural_delta_precision !== undefined && (
+                                                <span>(Precision: {Math.round(step.output.structural_delta_precision * 100)}%)</span>
+                                              )}
+                                            </div>
+                                          )}
+                                          {step.output.collisions && (
+                                            <div>Collisions: {step.output.collisions.length} detected</div>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* 2. Checkpoint Card */}
                         {msg.checkpointId && msg.manipResult ? (
                           <div className={`checkpoint-card minimal-agent-card ${msg.decisionStatus ? `status-${msg.decisionStatus}` : ''}`}>
                             {/* Card Header Strip */}
@@ -1969,12 +2269,12 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                 ))
               )}
 
-              {isLoading && (
+              {isLoading && (!messages.length || messages[messages.length - 1]?.role !== 'assistant') && (
                 <div className="message-row message-row-assistant">
                   <div className="assistant-message-bubble loading-bubble-modern" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 0.95rem' }}>
                     <Loader2 size={13} className="step-spinner" />
                     <span style={{ fontSize: '0.76rem', color: 'var(--text-dim)' }}>
-                      Applying invertible mutation calculus &amp; re-rendering...
+                      Initializing autonomous document manipulation agent...
                     </span>
                   </div>
                 </div>

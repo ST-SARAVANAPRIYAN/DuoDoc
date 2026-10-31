@@ -77,10 +77,11 @@ class DocumentToolRegistry:
 
 # Global singleton instance
 _GLOBAL_REGISTRY: Optional[DocumentToolRegistry] = None
+_MANIPULATION_REGISTRY: Optional[DocumentToolRegistry] = None
 
 
 def get_default_tool_registry() -> DocumentToolRegistry:
-    """Returns the default global tool registry populated with core tools."""
+    """Returns the default global tool registry populated with core inspection tools."""
     global _GLOBAL_REGISTRY
     if _GLOBAL_REGISTRY is None:
         _GLOBAL_REGISTRY = DocumentToolRegistry()
@@ -97,3 +98,26 @@ def get_default_tool_registry() -> DocumentToolRegistry:
         _GLOBAL_REGISTRY.register(InspectTableTool())
 
     return _GLOBAL_REGISTRY
+
+
+def get_manipulation_tool_registry() -> DocumentToolRegistry:
+    """Returns the dedicated tool registry populated with atomic document manipulation tools."""
+    global _MANIPULATION_REGISTRY
+    if _MANIPULATION_REGISTRY is None:
+        _MANIPULATION_REGISTRY = DocumentToolRegistry()
+        from agent.tools.manipulation.locate_element_tool import LocateElementTool
+        from agent.tools.manipulation.apply_style_tool import ApplyStyleTool
+        from agent.tools.manipulation.replace_text_tool import ReplaceTextTool
+        from agent.tools.manipulation.inspect_geometry_tool import InspectGeometryTool
+        from agent.tools.manipulation.compensatory_reflow_tool import CompensatoryReflowTool
+        from agent.tools.manipulation.verify_mutation_tool import VerifyMutationTool
+
+        _MANIPULATION_REGISTRY.register(LocateElementTool())
+        _MANIPULATION_REGISTRY.register(ApplyStyleTool())
+        _MANIPULATION_REGISTRY.register(ReplaceTextTool())
+        _MANIPULATION_REGISTRY.register(InspectGeometryTool())
+        _MANIPULATION_REGISTRY.register(CompensatoryReflowTool())
+        _MANIPULATION_REGISTRY.register(VerifyMutationTool())
+
+    return _MANIPULATION_REGISTRY
+

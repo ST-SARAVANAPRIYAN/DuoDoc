@@ -1387,6 +1387,109 @@ def run_manipulation(req: ManipulateRequest):
     start_time = time.perf_counter()
     pred_target_text = req.target_text
 
+    if req.engine in ("manipulation-agent", "agent"):
+        from agent import DocumentManipulationAgent
+        manip_agent = DocumentManipulationAgent()
+        push_checkpoint(req.document_id, doc)
+        agent_res = manip_agent.execute_manipulation(
+            doc=doc,
+            instruction=req.instruction,
+            page_idx=req.page_idx,
+            target_id=req.target_id,
+            target_text=req.target_text,
+            properties=req.properties
+        )
+        latency = (time.perf_counter() - start_time) * 1000.0
+        chk_status = get_checkpoint_status(req.document_id)
+
+        if not agent_res.success:
+            return ManipulateResponse(
+                document_id=req.document_id,
+                page_idx=req.page_idx,
+                success=False,
+                target_element_id=agent_res.target_element_ids[0] if agent_res.target_element_ids else req.target_id,
+                target_text=pred_target_text,
+                operation="SET_STYLE",
+                property=list(agent_res.updates.keys())[0] if agent_res.updates else "bold",
+                value=list(agent_res.updates.values())[0] if agent_res.updates else True,
+                confidence=0.0,
+                decision="ABSTAIN",
+                reasoning=agent_res.error or "Manipulation agent failed self-verification.",
+                state_diff={},
+                re_rendered_image_url=None,
+                latency_ms=round(latency, 2),
+                engine=req.engine,
+                undo_count=chk_status["undo_count"],
+                redo_count=chk_status["redo_count"],
+                applied_plans=agent_res.applied_plans,
+                agent_trace=agent_res.agent_trace,
+                verification=agent_res.verification,
+                error=agent_res.error
+            )
+
+        # Dynamic Canvas Re-Rendering: Faithful non-destructive in-place patch
+        target_ids = agent_res.target_element_ids
+        pred_target_id = target_ids[0] if target_ids else req.target_id
+        re_rendered_canvas = render_canvas(
+            doc,
+            page_id=req.page_idx,
+            highlight_elem_id=target_ids if target_ids else pred_target_id,
+            draw_border=False
+        )
+        render_folder = RENDERS_DIR / req.document_id
+        os.makedirs(render_folder, exist_ok=True)
+        mod_img_filename = f"page_{req.page_idx}_modified_{int(time.time())}.png"
+        re_rendered_canvas.save(render_folder / mod_img_filename)
+
+        rel_url = f"/uploads/renders/{req.document_id}/{mod_img_filename}"
+        if req.page_idx < len(doc.pages):
+            doc.pages[req.page_idx].image_path = str(render_folder / mod_img_filename)
+
+        store_document(req.document_id, doc)
+        mod_doc_id = f"{req.document_id}_modified"
+        store_document(mod_doc_id, doc)
+        _sync_docx_to_disk(req.document_id, doc)
+
+        target_bbox = None
+        if req.page_idx < len(doc.pages) and target_ids:
+            matched_bboxes = [el.bbox for el in doc.pages[req.page_idx].elements if el.id in target_ids and el.bbox]
+            if matched_bboxes:
+                target_bbox = [
+                    min(b[0] for b in matched_bboxes),
+                    min(b[1] for b in matched_bboxes),
+                    max(b[2] for b in matched_bboxes),
+                    max(b[3] for b in matched_bboxes)
+                ]
+
+        summary_prop = list(agent_res.updates.keys())[0] if agent_res.updates else "style"
+        summary_val = list(agent_res.updates.values())[0] if agent_res.updates else True
+
+        return ManipulateResponse(
+            document_id=req.document_id,
+            page_idx=req.page_idx,
+            success=True,
+            target_element_id=pred_target_id,
+            target_text=pred_target_text,
+            target_bbox=target_bbox,
+            operation="SET_STYLE",
+            property=summary_prop,
+            value=summary_val,
+            updates=agent_res.updates,
+            confidence=0.98,
+            decision="EXECUTE",
+            reasoning="Executed autonomously via DocumentManipulationAgent with closed-loop verification.",
+            state_diff={"agent_trace": agent_res.agent_trace},
+            agent_trace=agent_res.agent_trace,
+            verification=agent_res.verification,
+            re_rendered_image_url=rel_url,
+            latency_ms=round(latency, 2),
+            engine=req.engine,
+            undo_count=chk_status["undo_count"],
+            redo_count=chk_status["redo_count"],
+            applied_plans=agent_res.applied_plans,
+            error=None
+        )
+
     # If explicit target_id and properties are provided (e.g. from canvas selection / toolbar)
     if req.target_id and req.properties:
         pred_target_id = req.target_id
@@ -1400,6 +1503,11 @@ def run_manipulation(req: ManipulateRequest):
         latency = (time.perf_counter() - start_time) * 1000.0
     elif req.engine in ("qwopus-9b", "qwopus"):
         qwopus = get_qwopus_client_instance()
+        if not qwopus or not qwopus.is_available():
+            raise HTTPException(
+                status_code=503,
+                detail="Qwopus 3.5 9B server is not active on port 8085. Please start it with: ./scripts/start_qwopus_server.sh"
+            )
         plan = qwopus.plan_manipulation(
             image=orig_img,
             elements=page.elements,
@@ -1657,6 +1765,78 @@ def run_manipulation(req: ManipulateRequest):
         applied_plans=applied_plans,
         error=None
     )
+
+
+@router.post("/manipulate/stream")
+def run_manipulation_streaming(req: ManipulateRequest):
+    """
+    Stage 5B + 6 + 7: Autonomous Document Manipulation Agent with Live SSE Streaming.
+    Streams Server-Sent Events as the agent decomposes directives, executes atomic tools,
+    inspects layout geometry, and executes closed-loop self-verification.
+    """
+    doc = get_document(req.document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Document '{req.document_id}' not found.")
+
+    if req.page_idx >= len(doc.pages):
+        raise HTTPException(status_code=400, detail=f"Page index {req.page_idx} out of range.")
+
+    push_checkpoint(req.document_id, doc)
+
+    def event_stream():
+        from agent import DocumentManipulationAgent
+        agent = DocumentManipulationAgent()
+
+        generator = agent.stream_manipulation(
+            doc=doc,
+            instruction=req.instruction,
+            page_idx=req.page_idx,
+            target_id=req.target_id,
+            target_text=req.target_text,
+            properties=req.properties,
+            engine=req.engine or "qwopus-9b"
+        )
+
+        for evt in generator:
+            if evt.get("type") == "error":
+                yield f"data: {json.dumps(evt)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            elif evt["type"] in ("thought_delta", "task_decomposition", "tool_call", "tool_result"):
+                yield f"data: {json.dumps(evt)}\n\n"
+            elif evt["type"] == "done":
+                res = evt["result"]
+                if res.get("success"):
+                    target_ids = res.get("target_element_ids", [])
+                    re_rendered_canvas = render_canvas(
+                        doc,
+                        page_id=req.page_idx,
+                        highlight_elem_id=target_ids if target_ids else None,
+                        draw_border=False
+                    )
+                    render_folder = RENDERS_DIR / req.document_id
+                    os.makedirs(render_folder, exist_ok=True)
+                    mod_img_filename = f"page_{req.page_idx}_modified_{int(time.time())}.png"
+                    re_rendered_canvas.save(render_folder / mod_img_filename)
+
+                    rel_url = f"/uploads/renders/{req.document_id}/{mod_img_filename}"
+                    if req.page_idx < len(doc.pages):
+                        doc.pages[req.page_idx].image_path = str(render_folder / mod_img_filename)
+
+                    store_document(req.document_id, doc)
+                    mod_doc_id = f"{req.document_id}_modified"
+                    store_document(mod_doc_id, doc)
+                    _sync_docx_to_disk(req.document_id, doc)
+
+                    res["re_rendered_image_url"] = rel_url
+
+                chk_status = get_checkpoint_status(req.document_id)
+                res["undo_count"] = chk_status["undo_count"]
+                res["redo_count"] = chk_status["redo_count"]
+                yield f"data: {json.dumps({'type': 'done', 'result': res})}\n\n"
+                yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.post("/manipulate/undo", response_model=CheckpointActionResponse)

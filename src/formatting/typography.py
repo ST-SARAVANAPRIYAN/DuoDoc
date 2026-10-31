@@ -22,20 +22,28 @@ class TypographyDirectiveHandler(BaseFormatDirective):
     ) -> Dict[str, Any]:
         updates: Dict[str, Any] = {}
 
-        # 1. Font Size
-        size_match = re.search(
-            r"(?:font\s*size|size\s*(?:to|of|is)?)\s*(\d+)\b|\b(\d+)\s*(?:pt|px)\b",
-            instruction,
-            re.IGNORECASE
-        )
-        if size_match:
-            val_str = size_match.group(1) or size_match.group(2)
-            if val_str:
-                updates["font_size"] = int(val_str)
+        # 1. Font Size (handles points, pixels, explicit targets like "size of title to 24", "make font 16", etc.)
+        size_patterns = [
+            r"\b(\d+)\s*(?:pt|px|points?)\b",
+            r"\b(?:font\s*size|font|size)\s*(?:of\s+(?:the\s+)?[a-zA-Z0-9_\-]+)?\s*(?:to|is|as|=|:)?\s*(\d+)\b",
+            r"\b(?:set|make|change)\s+(?:the\s+)?(?:font|size|font\s*size)\s*(?:to|is|as|=|:)?\s*(\d+)\b",
+            r"\b(?:set|make|change)\s+(?:the\s+)?(?:title|heading|header|subtitle|abstract)\s*(?:size)?\s*(?:to|is|as|=|:)?\s*(\d+)\b",
+            r"\b(?:resize|scale)\s*(?:(?:the\s+)?[a-zA-Z0-9_\-]+)?\s*(?:to|as|=|:)?\s*(\d+)\b",
+        ]
+        for pat in size_patterns:
+            size_match = re.search(pat, instruction, re.IGNORECASE)
+            if size_match:
+                val = int(size_match.group(size_match.lastindex))
+                if 6 <= val <= 120:
+                    updates["font_size"] = val
+                    break
 
-        # 2. Bold (handles debold, unbold, non-bold, not bold, make bold false, bold as false, etc.)
+        # 2. Bold (handles debold, unbold, non-bold, not bold, remove the bold, don't bold, bold as false)
         neg_bold = re.search(
-            r"\b(?:de[\s\-]*bold|un[\s\-]*bold|(?:remove|no|non|not|without|disable|turn\s+off|clear)[\s\-]*bold|bold[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|make[\s\-_]+bold[\s\-_]*(?:as|to)?[\s\-_]*false)\b",
+            r"\b(?:de[\s\-]*bold|un[\s\-]*bold|"
+            r"(?:remove|no|non|not|don't|do\s+not|without|disable|turn\s+off|clear|get\s+rid\s+of)\s+(?:the\s+|all\s+|any\s+|this\s+|that\s+|make\s+)?bold|"
+            r"bold[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|"
+            r"make\s+(?:it\s+|the\s+.*?\s+)?not\s+bold)\b",
             instruction,
             re.IGNORECASE
         )
@@ -45,33 +53,41 @@ class TypographyDirectiveHandler(BaseFormatDirective):
         elif pos_bold:
             updates["bold"] = True
 
-        # 3. Italic (handles deitalic, unitalic, non-italic, not italic, italic as false, etc.)
+        # 3. Italic (handles deitalic, unitalic, non-italic, not italic, remove italics, don't italicize, upright, roman)
         neg_italic = re.search(
-            r"\b(?:de[\s\-]*italic|un[\s\-]*italic|(?:remove|no|non|not|without|disable|turn\s+off|clear)[\s\-]*italic(?:s)?|italic(?:s)?[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|make[\s\-_]+italic(?:s)?[\s\-_]*(?:as|to)?[\s\-_]*false|upright|roman)\b",
+            r"\b(?:de[\s\-]*italic|un[\s\-]*italic|"
+            r"(?:remove|no|non|not|don't|do\s+not|without|disable|turn\s+off|clear|get\s+rid\s+of)\s+(?:the\s+|all\s+|any\s+|this\s+|that\s+|make\s+)?(?:italic(?:s)?|italicize|italicise)|"
+            r"(?:italic(?:s)?|italicize|italicise)[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|"
+            r"make\s+(?:it\s+|the\s+.*?\s+)?not\s+italic(?:s)?|upright|roman)\b",
             instruction,
             re.IGNORECASE
         )
-        pos_italic = re.search(r"\bitalic(?:s)?\b", instruction, re.IGNORECASE)
+        pos_italic = re.search(r"\b(?:italic(?:s)?|italicize|italicise)\b", instruction, re.IGNORECASE)
         if neg_italic:
             updates["italic"] = False
         elif pos_italic:
             updates["italic"] = True
 
-        # 4. Underline (handles deunderline, ununderline, non-underline, remove underline, underline as false)
+        # 4. Underline (handles deunderline, ununderline, non-underline, remove the underline, don't underline, underline as false)
         neg_underline = re.search(
-            r"\b(?:de[\s\-]*underline|un[\s\-]*underline|(?:remove|no|non|not|without|disable|turn\s+off|clear)[\s\-]*underline(?:d)?|underline(?:d)?[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|make[\s\-_]+underline(?:d)?[\s\-_]*(?:as|to)?[\s\-_]*false)\b",
+            r"\b(?:de[\s\-]*underline(?:d|s)?|un[\s\-]*underline(?:d|s)?|"
+            r"(?:remove|no|non|not|don't|do\s+not|without|disable|turn\s+off|clear|get\s+rid\s+of)\s+(?:the\s+|all\s+|any\s+|this\s+|that\s+|make\s+)?underline(?:d|s)?|"
+            r"underline(?:d|s)?[\s\-_]*(?:as|to|=|:)?[\s\-_]*false|"
+            r"make\s+(?:it\s+|the\s+.*?\s+)?not\s+underline(?:d|s)?)\b",
             instruction,
             re.IGNORECASE
         )
-        pos_underline = re.search(r"\bunderline(?:d)?\b", instruction, re.IGNORECASE)
+        pos_underline = re.search(r"\bunderline(?:d|s)?\b", instruction, re.IGNORECASE)
         if neg_underline:
             updates["underline"] = False
         elif pos_underline:
             updates["underline"] = True
 
-        # 5. Strikethrough (handles destrike, unstrike, remove strikethrough, strikethrough as false)
+        # 5. Strikethrough (handles destrike, unstrike, remove the strikethrough, cross out, don't strike)
         neg_strike = re.search(
-            r"\b(?:de[\s\-]*strike|un[\s\-]*strike|(?:remove|no|non|not|without|disable|turn\s+off|clear)[\s\-]*(?:strikethrough|strike-through|cross\s*out|strike)|(?:strikethrough|strike)[\s\-_]*(?:as|to|=|:)?[\s\-_]*false)\b",
+            r"\b(?:de[\s\-]*strike|un[\s\-]*strike|"
+            r"(?:remove|no|non|not|don't|do\s+not|without|disable|turn\s+off|clear|get\s+rid\s+of)\s+(?:the\s+|all\s+|any\s+|this\s+|that\s+|make\s+)?(?:strikethrough|strike-through|cross\s*out|strike)|"
+            r"(?:strikethrough|strike)[\s\-_]*(?:as|to|=|:)?[\s\-_]*false)\b",
             instruction,
             re.IGNORECASE
         )

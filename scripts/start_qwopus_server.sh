@@ -3,6 +3,10 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
+
 if [ -x "/home/saravana/llama.cpp/build/bin/llama-server" ]; then
     LLAMA_SERVER_BIN="/home/saravana/llama.cpp/build/bin/llama-server"
 elif [ -x "$HOME/.local/bin/llama-server" ]; then
@@ -72,6 +76,6 @@ exec "$LLAMA_SERVER_BIN" \
     --repeat-penalty 1.15 \
     --presence-penalty 0.15 \
     --frequency-penalty 0.15 \
-    --reasoning-budget 80 \
+    --reasoning-budget 256 \
     --reasoning-format deepseek-legacy
 

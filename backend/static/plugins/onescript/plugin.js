@@ -899,12 +899,16 @@
                     }
                 }
 
-                // 2. Active WYSIWYG Selection if user highlighted text
+                // 2. Active WYSIWYG Selection if user highlighted text or placed cursor in paragraph
                 try {
                     var selRange = doc.GetRangeBySelect();
-                    if (selRange && !selRange.IsEmpty()) {
+                    if (selRange) {
                         var oPara = selRange.GetParagraph ? selRange.GetParagraph(0) : null;
-                        return { range: selRange, paragraph: oPara, index: null };
+                        if (!selRange.IsEmpty()) {
+                            return { range: selRange, paragraph: oPara, index: null };
+                        } else if (oPara && oPara.GetText && oPara.GetText().trim().length > 0) {
+                            return { range: getSafeRange(oPara), paragraph: oPara, index: null };
+                        }
                     }
                 } catch(e) {}
 

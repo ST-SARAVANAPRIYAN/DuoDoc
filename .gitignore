@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 node_modules/
 dist/
-models/
+/models/
 *.log
 uploads/renders/
 data/db/

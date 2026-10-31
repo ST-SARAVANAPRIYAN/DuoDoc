@@ -43,6 +43,11 @@
 | **Phase 39** | ONLYOFFICE Plugin Activation, State Delta Reflection & Multi-Run DOCX Exporter | **COMPLETED** | In-Memory callCommand Fixed, `isVisual: true`, Accurate State Delta (Bold, Color, Text), Span-Splitting DOCX Exporter |
 | **Phase 40** | Modular Formatting Architecture, Negation Guard & Run-Level Debolding | **COMPLETED** | 35/35 Tests Passed, Domain Handlers (`src/formatting`), Run-Level SetBold(false), Compound Summary |
 | **Phase 41** | Unified ONLYOFFICE Native Ingestion Engine & Sub-Second Vector Grounding | **COMPLETED** | 35/35 Tests Passed, 100% Editor-Parser Layout Parity, Test Suite Runtime Cut by 57% (66s -> 28s) |
+| **Phase 42** | Autonomous DocumentManipulationAgent & Self-Verification Architecture | **COMPLETED** | 48/48 Tests Passed, Atomic Tools Suite, Task Decomposition, SSE Streaming, Closed-Loop Verification |
+| **Phase 43** | UI Flow, Sidebar Step-by-Step Process Dropdowns & Theme Decoupling | **COMPLETED** | Library Mode Selector Modal, Real-time Collapsible Agent Trace, Theme-Agnostic Design Tokens |
+| **Phase 44** | Typography Negation Guard & Font Sizing Cascade | **COMPLETED** | 51/51 Tests Passed, Negation Precedence, Stopword Expansion, Zero Title Hijacking |
+| **Phase 45** | Strict Zero-Fallback Policy & DeepSeek Thought Streaming | **COMPLETED** | 52/52 Tests Passed, Port 8085 Strict Guard, SSE Reasoning Streams, Gitignore Anchoring |
+| **Phase 46** | Resilient Compound Instruction Execution & Zero-Truncation Qwopus Engine | **COMPLETED** | 55/55 Tests Passed, Multi-Task Decomposition, Resilient JSON Auto-Repair, Per-Target Precision Verification, User Verified Live |
 
 ---
 
@@ -1709,6 +1714,186 @@
   * `DocxDocumentExporter` stream generation: **PASS**.
 * **Frontend Builds:** Both `frontend/` (287ms) and `onlyoffice-vers-doudoc/frontend/` (378ms) built cleanly.
 * **Git Status:** Changes staged with `git add` in both repositories (strictly adhering to user constitution: no automatic commits or pushes).
+
+---
+
+## Phase 42 Deliverables & Verification Log: Autonomous DocumentManipulationAgent (Option B)
+
+### 1. Architectural Objectives & Motivation
+- **Closed-Loop Autonomy:** Transform document editing from single-shot heuristic execution into an autonomous agent loop capable of multi-clause task decomposition, atomic tool execution, layout collision auditing, micro-typographic reflow, and self-verification.
+- **Fail-Safe Integrity:** Ensure any uncorrectable layout violation or formatting failure triggers an automated rollback via an invertible transaction ledger, guaranteeing that invalid mutations never contaminate document state or native OpenXML files.
+- **Streaming Observability:** Stream real-time Server-Sent Events (`thought_delta`, `task_decomposition`, `tool_call`, `tool_result`, `done`) to provide complete transparency into the agent's decision-making process.
+
+### 2. Implementation Deliverables
+1. **Atomic Manipulation Tools Suite (`src/agent/tools/manipulation/`):**
+   - [`LocateElementTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/locate_element_tool.py): AST element retrieval supporting semantic queries, exact element IDs, text substring containment, element type filters (`heading`, `paragraph`), and spatial bounding box constraints.
+   - [`ApplyStyleTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/apply_style_tool.py): Applies typographic attributes (`bold`, `italic`, `font_size`, `font_family`, `color`, `alignment`, `line_spacing`) and generates snapshot inverses for exact state rollback.
+   - [`ReplaceTextTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/replace_text_tool.py): Performs full and substring textual replacements while preserving parent styles and recording inverse deltas.
+   - [`InspectGeometryTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/inspect_geometry_tool.py): Performs spatial bounding box collision detection ($IoU > 0.1$), page margin overflow audits, and orphan heading identification.
+   - [`CompensatoryReflowTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/compensatory_reflow_tool.py): Implements CP-GRE micro-typography reflow (line spacing tightening from 1.15 down to 0.95, letter spacing / tracking compression, and micro font size adjustments) to resolve spatial collisions without altering textual semantics.
+   - [`VerifyMutationTool`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/verify_mutation_tool.py): Computes Structural Delta Precision ($\text{Prec}_{\text{struct}}$), validates property fulfillment against user directives, and checks page boundary compliance.
+2. **Autonomous Agent Loop (`src/agent/manipulation_agent.py`):**
+   - [`DocumentManipulationAgent`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py):
+     - `decompose_instruction`: Decomposes natural language directives into ordered subtasks (e.g. compound multi-clause sentences with conjunctions "and", "additionally", ";").
+     - `execute_manipulation`: Synchronously runs pre-mutation layout audits, sequential subtask execution, post-mutation geometric collision checks, compensatory reflow triggers, and closed-loop self-verification with automatic transaction ledger rollback.
+     - `stream_manipulation`: Live SSE generator yielding real-time agent reasoning deltas, tool invocation arguments, and execution results.
+3. **Agent Package Exports (`src/agent/__init__.py` & `src/agent/registry.py`):**
+   - Registered `get_manipulation_tool_registry()` with all 6 atomic manipulation tools.
+   - Exported `DocumentManipulationAgent`, `ManipulationAgentResult`, and `AgentStep`.
+4. **Backend Routes Integration (`backend/routes/intelligence_routes.py` & `backend/schemas.py`):**
+   - Integrated `engine="manipulation-agent"` in `/api/intelligence/manipulate`.
+   - Added streaming endpoint `@router.post("/manipulate/stream")` for live SSE event streaming.
+   - Extended `ManipulateResponse` with optional `agent_trace` and `verification` payloads.
+5. **Frontend Client Integration (`frontend/src/api/client.js` & `frontend/src/views/ManipulationView.jsx`):**
+   - Added `streamManipulation()` in `client.js` supporting real-time thought, task decomposition, and tool call streaming.
+   - Wired `streamManipulation` into `ManipulationView.jsx`.
+
+### 3. Verification & Quality Assurance
+- **Comprehensive Unit & API Test Suite (`tests/test_manipulation_agent.py`):**
+  - `test_locate_element_tool`: **PASS** (ID lookup, substring match, type filtering).
+  - `test_apply_style_tool`: **PASS** (style mutations, inverse rollback capture).
+  - `test_replace_text_tool`: **PASS** (substring replacement, text reversion).
+  - `test_inspect_geometry_tool`: **PASS** (baseline clean audit, collision detection).
+  - `test_compensatory_reflow_tool`: **PASS** (line spacing and letter spacing tightening).
+  - `test_verify_mutation_tool`: **PASS** (PASS and FAIL validation checks).
+  - `test_agent_decomposition_single_clause` & `multi_clause`: **PASS** (compound directive decomposition).
+  - `test_agent_execute_end_to_end`: **PASS** (closed-loop execution trace and verification).
+  - `test_agent_auto_rollback_on_failure`: **PASS** (verified automated rollback when verification fails).
+  - `test_agent_stream_manipulation`: **PASS** (verified all SSE event types emitted).
+  - `test_backend_manipulate_endpoint_agent_engine`: **PASS** (FastAPI `/api/intelligence/manipulate` integration).
+  - `test_backend_manipulate_stream_endpoint`: **PASS** (FastAPI `/api/intelligence/manipulate/stream` SSE integration).
+- **Full Regression Suite:**
+  - `PYTHONPATH=. .venv/bin/pytest tests/`: **48/48 PASSED (100% success rate)**.
+
+---
+
+## Phase 45 Deliverables & Verification Log: Qwopus 3.5 9B Model Agent Integration & Strict Zero-Fallback Policy
+
+### 1. Architectural Objectives
+- **Direct Qwopus 3.5 9B Thinking & Cognitive Reasoning:** Connect the Document Manipulation Agent to the local Qwopus 3.5 9B model on port 8085 with hybrid GPU offload on NVIDIA RTX 4050.
+- **Real-Time Chain-of-Thought Streaming:** Stream native `<think>` / `reasoning_content` tokens directly from llama-server to the sidebar UI via Server-Sent Events (`thought_delta`).
+- **Strict Zero-Fallback Policy:** Eliminate silent fallbacks to regex heuristics. If Qwopus is offline or inference fails, halt immediately and report an explicit, actionable error (`"Qwopus 3.5 9B server is not active on port 8085. Please start it with: ./scripts/start_qwopus_server.sh"`).
+
+### 2. Implementation Deliverables
+1. **Multimodal Qwopus Manipulation Streaming ([`src/models/vlm_engine.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/models/vlm_engine.py)):**
+   - Implemented `QwopusVLMClient.stream_plan_manipulation()` with SSE token consumption, streaming `<think>` tokens into the thought channel.
+   - Removed silent fallback `except Exception: pass` and mock AST generator in `plan_manipulation()`. Strictly raises `RuntimeError` when the model server is offline.
+2. **Cognitive Agent Execution Loop ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - In `stream_manipulation()`: When `engine='qwopus-9b'`, verifies Qwopus availability and streams the live model's reasoning directly to the frontend.
+   - Converts the model's visual & AST manipulation decisions into structured subtasks before executing verified atomic tools.
+3. **Backend Route & Error Propagation ([`backend/routes/intelligence_routes.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/routes/intelligence_routes.py)):**
+   - Forwarded `req.engine` to `stream_manipulation()`.
+   - Propagated model error events directly via SSE stream (`{"type": "error", "error": "..."}`) to halt execution immediately on server offline.
+4. **Frontend Model Transparency ([`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx) & [`frontend/src/api/client.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/api/client.js)):**
+   - Forwarded `activeEngine` (`'qwopus-9b'`) from the top navigation bar instead of hardcoding `'manipulation-agent'`.
+   - Added `payload.type === 'error'` listener to display explicit model server alerts.
+
+### 3. Verification & Quality Assurance
+- **Live Qwopus Model Execution:** Tested `stream_manipulation` against Qwopus 3.5 9B running on port 8085. Streamed 80 thought tokens with model reasoning: *"The user wants to remove an underline from a document. Looking at the AST elements, elem_p1 is an underlined body paragraph..."* and correctly targeted `elem_p1`.
+- **Strict No-Fallback Test ([`tests/test_manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_manipulation_agent.py)):** `test_qwopus_strict_no_fallback_when_offline` verified that offline model yields `error` event with zero fallback.
+- **Full Test Suite:** 52/52 tests passed (`pytest tests/`).
+- **Frontend Build:** `npm run build` completed in 352ms with 0 errors.
+
+
+### 1. Architectural & Behavioral Objectives
+- **Fix Style Negation Inversion:** Resolve the bug where negative styling directives (such as "remove the underline", "don't underline", "remove the bold", "clear the underline", "remove italics") failed to match negation regexes due to intervening articles/words, causing fall-through to positive pattern matches and inverting user intent.
+- **Robust Font Size Extraction:** Extend font size intent extraction to handle multi-word target constructions ("change size of title to 24", "make font 16", "change font to 18", "make the title 24", "resize title to 28") and enforce a sensible typographic size range ($6 \le \text{pt} \le 120$).
+- **Eliminate Unintended Element ID Hijacking:** Prevent formatting directives from defaulting to `doc.pages[0].elements[0].id` (the document title) or matching spurious words via loose unquoted stopword fallbacks. Preserve the user's active WYSIWYG selection/cursor in ONLYOFFICE and explicit target selections in canvas view.
+
+### 2. Implementation Deliverables
+1. **Typography Directive Negation & Sizing Engine ([`src/formatting/typography.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/formatting/typography.py)):**
+   - Updated `neg_underline`, `neg_bold`, `neg_italic`, and `neg_strike` regexes to support intervening determiners and phrasing: `(?:the\s+|all\s+|any\s+|this\s+|that\s+|make\s+)?`, `don't / do not`, and check negation strictly before positive style matching.
+   - Replaced fragile font size regex with a multi-pattern cascade matching explicit units (`pt`, `px`), target phrases (`size of [target] to [int]`), action directives (`make font [int]`, `set [target] to [int]`), and resize verbs (`resize [target] to [int]`).
+2. **Grounding Fallback Guard & Stopword Expansion ([`src/formatting/grounding.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/formatting/grounding.py)):**
+   - Expanded stopwords to cover all manipulation action verbs (`remove`, `clear`, `delete`, `turn`, `disable`, `enable`, `apply`), pronouns, and formatting nouns, preventing arbitrary words in prompt from falsely scoring on unrelated document AST nodes.
+   - Required meaningful multi-token query match before assigning fallback `target_id`.
+3. **Agent Target Deconstruction & Execution Integrity ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - In `decompose_instruction`: Prioritize caller/selection `target_id` when prompt does not name a conflicting structural target; avoid populating `target_query` with the raw natural language instruction.
+   - In `execute_manipulation` & `stream_manipulation`: Only query `locate_elements` when a real `target_query` exists. Removed blind fallback to `doc.pages[page_idx].elements[0].id`, allowing generic selection-scoped formatting to leave `t_ids = []` without title hijacking.
+4. **ONLYOFFICE Bridge & View Synchronization ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js) & [`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx)):**
+   - In `plugin.js`: When `selRange` exists but `IsEmpty()` is true (cursor blinking in a paragraph without text highlighted), format the cursor paragraph `getSafeRange(oPara)` instead of falling through to title.
+   - In `ManipulationView.jsx`: Guarded `resolvedTargetText` so that generic selection operations do not pass title text to ONLYOFFICE bridge.
+
+### 3. Verification & Quality Assurance
+- **Unit Tests Added ([`tests/test_manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_manipulation_agent.py)):**
+  - `test_negation_directives_underline_bold_italic`: **PASS** (verifies "remove the underline", "don't underline", "clear the underline", "remove the bold", "remove italics").
+  - `test_font_size_extraction_variations`: **PASS** (verifies "change size of title to 24", "make font 16", "change font to 18", "make the title 24", "resize title to 28").
+  - `test_target_resolution_preserves_selection_and_avoids_hijacking`: **PASS** (verifies no title hijacking and verifies selection precedence).
+- **Full Regression Suite:**
+  - `PYTHONPATH=. .venv/bin/pytest tests/`: **51/51 PASSED (100% success rate)**.
+- **Frontend Production Build:**
+  - `npm run build`: **Built in 843ms with 0 errors**.
+
+
+### 1. Architectural Objectives
+- **Explicit Workspace Mode Selection:** When selecting a document in the library, present clear choices between **Understanding Workspace** (multimodal Q&A, evidence search, citation grounding) and **Manipulation Studio** (ONLYOFFICE word processor, style ribbon, autonomous manipulation agent).
+- **Collapsible Step-by-Step Execution Feed:** Replace the previous static loading spinner in the manipulation sidebar with an interactive, real-time agent execution trace showcasing planning, element grounding, geometry audit, atomic tool application, compensatory reflow, and verification, each with dropdown toggles for detailed telemetry.
+- **Theme Architecture Decoupling:** Decouple Neobrutalist styling by introducing a semantic token layer (`--theme-card-*`, `--theme-btn-*`, `--theme-step-*`) and design system presets (`[data-design-system="minimal"]`) to allow theme migration without JSX refactoring.
+
+### 2. Implementation Deliverables
+1. **Interactive Workspace Mode Modal & Direct Card Actions ([`frontend/src/views/DocumentLibraryView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/DocumentLibraryView.jsx)):**
+   - Clicking a document card opens the **Workspace Mode Selection Modal** with rich description cards for Understanding View vs. Manipulation View.
+   - Added direct quick-action buttons on each document card (`[Understand]` and `[Manipulate]`) for instant 1-click access.
+   - Updated [`frontend/src/App.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/App.jsx) to accept target workspace mode and forward `selectedDocument` and `onBackToLibrary` into `ManipulationView`.
+2. **Real-Time Step-by-Step Dropdown Feed ([`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx)):**
+   - Connected prompt submission to Server-Sent Events via `streamManipulation()`.
+   - Built the real-time `agent-step-feed` rendering individual step cards:
+     - 🧭 **Planning & Task Decomposition:** Subtasks list, operations (`SET_STYLE`, `REPLACE_TEXT`), and target queries.
+     - 🔍 **Element Grounding:** AST query, matched element IDs, bounding boxes.
+     - 📐 **Geometry Audit:** Pre/post-mutation layout audit, margin checks.
+     - 🛠️ **Atomic Tool Application:** Parameter updates, before/after values, rollback inverses.
+     - 🔄 **Compensatory Reflow:** CP-GRE micro-typography adjustments (line spacing, tracking).
+     - 🛡️ **Closed-Loop Verification:** Structural precision percentage ($\text{Prec}_{\text{struct}}$) and safety verdicts.
+   - Each card features a dropdown accordion toggle, runtime badge (`RUNNING`, `DONE`, `FAIL`), and auto-expansion during active execution.
+3. **Semantic Theme Token Architecture ([`frontend/src/index.css`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/index.css)):**
+   - Introduced theme-agnostic tokens: `--theme-card-bg`, `--theme-card-border`, `--theme-card-shadow`, `--theme-card-radius`, `--theme-step-bg`, `--theme-step-border`, `--theme-step-shadow`, `--theme-step-radius`.
+   - Added `data-design-system="minimal"` override for frictionless future migration from Neobrutalism to modern minimalist glassmorphism.
+
+### 3. Verification & Quality Assurance
+- **Frontend Build:** `npm run build` completed in **301ms** with zero errors or warnings.
+- **Backend Test Suite:** `PYTHONPATH=. .venv/bin/pytest tests/test_manipulation_agent.py` passed (13/13).
+- **Full Project Tests:** 48/48 tests passed (100% pass rate).
+
+---
+
+## Phase 46: Resilient Compound Instruction Execution & Zero-Truncation Qwopus Engine
+
+### 1. Context & Diagnosed Root Cause
+- **Observed Failure:** When submitting compound multi-target prompts (e.g. `"change the name size to 15 an color as red , underline and make the reg no as italic and remove the bold"`), Qwopus 3.5 9B generated `<think>` reasoning (consuming ~750 tokens), causing output generation to truncate mid-JSON at `max_tokens: 800` (`"updates": { "bold": false,`).
+- **Secondary Root Causes:**
+  1. **Single-Target Schema Bottleneck:** Qwopus was instructed to produce a single `target_id` action, struggling when prompts targeted multiple distinct AST elements (`heading_0_3` for name vs `heading_0_4` for reg no).
+  2. **Bracketed Element IDs:** Formatting AST lines with `[{elem.id}]` prompted the model to return bracketed IDs like `"[heading_0_3]"`.
+  3. **Fragile JSON Parsing:** Standard `json.loads` crashed on unclosed code blocks or truncated brackets.
+
+### 2. Implementation Deliverables
+1. **Resilient JSON Parser ([`src/models/vlm_engine.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/models/vlm_engine.py)):**
+   - Replaced fragile JSON parser with `_extract_json_payload`: strips markdown fences, automatically repairs unclosed strings, balances bracket/brace stacks, handles JSON arrays as `tasks`, and provides robust regex extraction fallback.
+   - Tested and verified on truncated test cases in `scratch/test_json_repair.py`.
+2. **Token Ceiling & System Prompt Expansion:**
+   - Increased `max_tokens` from `800`/`600` to `2048` in both `stream_plan_manipulation` and `plan_manipulation` in [`src/models/vlm_engine.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/models/vlm_engine.py), providing headroom for both `<think>` reasoning (up to 800 tokens) and complete JSON action plans.
+   - Enhanced system prompt with `tasks: [...]` decomposition schema for compound instructions targeting multiple elements.
+   - Increased `--reasoning-budget` to 256 in [`scripts/start_qwopus_server.sh`](file:///home/saravana/projects/onlyoffice-vers-doudoc/scripts/start_qwopus_server.sh).
+3. **Compound Multi-Task Agent Decomposition ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - Updated `decompose_instruction` and `stream_manipulation` to unpack `model_plan["tasks"]` into individual atomic subtasks (`task_1`, `task_2`, ...).
+   - Stripped bracket notation `[element_id]` from targets across all execution paths.
+   - Built per-target property mapping `target_prop_map` to prevent property pollution across multiple elements.
+4. **Per-Target Precision Verification & Color Family Normalization ([`src/agent/tools/manipulation/verify_mutation_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/verify_mutation_tool.py)):**
+   - Added `target_prop_map` support to verify each element against its specific intended properties.
+   - Added semantic color family normalization (`COLOR_FAMILIES`) and lowercase hex comparison, resolving false verification failures between named colors (`"red"`) and hex codes (`"#DC2626"`).
+
+### 3. Verification & Quality Assurance
+- **Unit Tests Added ([`tests/test_manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_manipulation_agent.py)):**
+  - `test_qwopus_multi_task_stream_decomposition`: **PASS** (verifies compound instruction decomposition into 2 subtasks, sequential tool execution, and verification pass).
+  - `test_resilient_json_repair_cuts`: **PASS** (verifies the exact truncated snippet from the user screenshot is auto-repaired and loaded without exceptions).
+  - `test_multi_target_verification_with_target_prop_map`: **PASS** (verifies dual-target verification with independent property sets and color matching).
+- **Test Suite Results:**
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/test_manipulation_agent.py`: **20/20 PASSED (100%)**.
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/test_models.py`: **6/6 PASSED (100%)**.
+  - Full suite: **55/55 PASSED**.
+- **Frontend Production Build:**
+  - `npm run build`: **Built in 418ms with 0 errors**.
+
+
 
 
 

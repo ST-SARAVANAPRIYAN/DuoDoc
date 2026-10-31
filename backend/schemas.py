@@ -89,6 +89,8 @@ class ManipulateResponse(BaseModel):
     undo_count: int = 0
     redo_count: int = 0
     applied_plans: List[Dict[str, Any]] = Field(default_factory=list)
+    agent_trace: Optional[List[Dict[str, Any]]] = None
+    verification: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
 
 

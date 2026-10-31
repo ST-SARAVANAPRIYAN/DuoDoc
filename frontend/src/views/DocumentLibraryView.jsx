@@ -15,7 +15,9 @@ import {
   FolderPlus,
   Sparkles,
   Move,
-  Check
+  Check,
+  Edit3,
+  X
 } from 'lucide-react';
 import { getFolders, getDocuments, deleteDocument, deleteFolder, moveDocument } from '../api/libraryApi';
 import { useAuth } from '../context/AuthContext';
@@ -38,6 +40,7 @@ export default function DocumentLibraryView({ onSelectDocument }) {
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [movingDocId, setMovingDocId] = useState(null);
+  const [modeModalDoc, setModeModalDoc] = useState(null);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -330,8 +333,8 @@ export default function DocumentLibraryView({ onSelectDocument }) {
                 return (
                   <article
                     key={doc.document_id}
-                    className="doc-card neo-window cursor-pointer"
-                    onClick={() => onSelectDocument(doc)}
+                    className="doc-card neo-window cursor-pointer hover:border-[var(--accent)] transition-colors"
+                    onClick={() => setModeModalDoc(doc)}
                   >
                     {/* Header */}
                     <div className="neo-window-header">
@@ -372,16 +375,26 @@ export default function DocumentLibraryView({ onSelectDocument }) {
                         )}
                       </div>
 
-                      {/* Card Footer Actions */}
-                      <div className="doc-card-footer" onClick={(e) => e.stopPropagation()}>
+                      {/* Card Footer Actions: Understand vs Manipulate Direct Buttons */}
+                      <div className="doc-card-footer flex items-center gap-1.5 pt-2" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          className="neo-btn-open-chat flex-1 flex items-center justify-center gap-1.5"
-                          onClick={() => onSelectDocument(doc)}
+                          className="neo-btn flex-1 flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-mono font-bold hover:text-cyan-400"
+                          onClick={() => onSelectDocument(doc, 'understanding')}
+                          title="Ask questions & multimodal grounding"
                         >
-                          <Sparkles size={13} className="text-cyan-400" />
-                          <span>Open Workspace & Chat</span>
-                          <ArrowRight size={13} />
+                          <Sparkles size={12} className="text-cyan-400" />
+                          <span>Understand</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="neo-btn-primary flex-1 flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-mono font-bold"
+                          onClick={() => onSelectDocument(doc, 'manipulation')}
+                          title="Open in ONLYOFFICE Studio & Autonomous Manipulation Agent"
+                        >
+                          <Edit3 size={12} />
+                          <span>Manipulate</span>
                         </button>
 
                         {/* Move Folder Menu Toggle */}
@@ -456,6 +469,115 @@ export default function DocumentLibraryView({ onSelectDocument }) {
         folders={folders}
         onUploaded={() => loadData()}
       />
+
+      {/* Workspace Mode Selection Modal */}
+      {modeModalDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="neo-window w-full max-w-xl bg-[var(--panel)] border-2 border-[var(--border-color)] shadow-[8px_8px_0px_#000] p-6 animate-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b-2 border-[var(--border-color)] pb-3 mb-4">
+              <div className="flex items-center gap-2">
+                <div className="neo-window-dots">
+                  <span className="dot-red" />
+                  <span className="dot-yellow" />
+                  <span className="dot-green" />
+                </div>
+                <span className="font-mono text-xs font-bold text-[var(--heading)] tracking-wider">
+                  SELECT WORKSPACE MODE
+                </span>
+              </div>
+              <button
+                type="button"
+                className="neo-btn-icon-card"
+                onClick={() => setModeModalDoc(null)}
+                title="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Target Document Banner */}
+            <div className="mb-5 p-3 bg-[var(--bg-soft)] border border-[var(--border-color)]">
+              <div className="text-[10px] font-mono font-bold text-[var(--accent)] mb-0.5 tracking-wider">
+                DOCUMENT CHOSEN
+              </div>
+              <h3 className="text-sm font-bold text-[var(--heading)] truncate">
+                {modeModalDoc.title || modeModalDoc.filename}
+              </h3>
+              <p className="text-xs text-[var(--text-dim)] font-mono mt-1">
+                {modeModalDoc.page_count} {modeModalDoc.page_count === 1 ? 'Page' : 'Pages'} • {(modeModalDoc.file_size / 1024 / 1024).toFixed(1)} MB • Format: {modeModalDoc.file_type?.toUpperCase()}
+              </p>
+            </div>
+
+            {/* Mode Choice Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
+              {/* Understanding Card */}
+              <button
+                type="button"
+                className="neo-window text-left p-4 hover:translate-x-[-2px] hover:translate-y-[-2px] transition-transform cursor-pointer border-2 border-[var(--border-color)] bg-[var(--bg-soft)] flex flex-col justify-between group"
+                onClick={() => {
+                  const target = modeModalDoc;
+                  setModeModalDoc(null);
+                  onSelectDocument(target, 'understanding');
+                }}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-10 h-10 rounded-sm bg-cyan-500/10 border border-cyan-400/40 flex items-center justify-center text-cyan-400">
+                      <Sparkles size={20} />
+                    </div>
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-cyan-400/10 text-cyan-400 border border-cyan-400/30">
+                      QA &amp; RESEARCH
+                    </span>
+                  </div>
+                  <h4 className="font-bold text-sm text-[var(--heading)] mb-1 group-hover:text-cyan-400 transition-colors">
+                    Understanding View
+                  </h4>
+                  <p className="text-xs text-[var(--text-dim)] leading-relaxed">
+                    Multimodal Q&amp;A, cross-page visual evidence clustering, visual region cropping, and citation verification sidecar.
+                  </p>
+                </div>
+                <div className="mt-4 pt-3 border-t border-[var(--border-color)]/20 flex items-center justify-between text-xs font-mono font-bold text-cyan-400">
+                  <span>Open Workspace</span>
+                  <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
+                </div>
+              </button>
+
+              {/* Manipulation Card */}
+              <button
+                type="button"
+                className="neo-window text-left p-4 hover:translate-x-[-2px] hover:translate-y-[-2px] transition-transform cursor-pointer border-2 border-[var(--border-color)] bg-[var(--bg-soft)] flex flex-col justify-between group"
+                onClick={() => {
+                  const target = modeModalDoc;
+                  setModeModalDoc(null);
+                  onSelectDocument(target, 'manipulation');
+                }}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-10 h-10 rounded-sm bg-[var(--accent)]/10 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
+                      <Edit3 size={20} />
+                    </div>
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/30">
+                      STUDIO &amp; AGENT
+                    </span>
+                  </div>
+                  <h4 className="font-bold text-sm text-[var(--heading)] mb-1 group-hover:text-[var(--accent)] transition-colors">
+                    Manipulation View
+                  </h4>
+                  <p className="text-xs text-[var(--text-dim)] leading-relaxed">
+                    ONLYOFFICE WebAssembly Word Processor, step-by-step autonomous manipulation agent, and verified live editing.
+                  </p>
+                </div>
+                <div className="mt-4 pt-3 border-t border-[var(--border-color)]/20 flex items-center justify-between text-xs font-mono font-bold text-[var(--accent)]">
+                  <span>Open Studio</span>
+                  <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
