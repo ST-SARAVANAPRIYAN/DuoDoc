@@ -24,17 +24,24 @@ if ! nc -z 127.0.0.1 27017 2>/dev/null && ! (echo > /dev/tcp/127.0.0.1/27017) 2>
     fi
 fi
 
-# 1. Check & Start Qwopus 3.5 9B llama-server (Port 8085)
-echo -e "\n${BLUE}[1/4] Checking Qwopus 3.5 9B Server (Port 8085)...${NC}"
-if ss -tuln 2>/dev/null | grep -q ":8085 "; then
-    echo -e "${GREEN}✔ Qwopus llama-server is already active on port 8085.${NC}"
+# 1. Check & Start Strata AI Server (Port 8080 or 8085)
+echo -e "\n${BLUE}[1/4] Checking Strata AI Server (Port 8080 / 8085)...${NC}"
+if ss -tuln 2>/dev/null | grep -qE ":(8080|8085) "; then
+    echo -e "${GREEN}✔ Strata AI Server is already active.${NC}"
 else
-    echo "Launching Qwopus llama-server with RTX 4050 GPU offload..."
-    "$PROJECT_DIR/scripts/start_qwopus_server.sh" > "$PROJECT_DIR/qwopus.log" 2>&1 &
+    ENGINE="${LLM_ENGINE:-inkling}"
+    CTX="${LLM_CONTEXT:-16k}"
+    if [ "$ENGINE" = "qwen4" ] && command -v strata-qwen4 >/dev/null 2>&1; then
+        echo "Launching strata-qwen4 ($CTX, no-api-key)..."
+        strata-qwen4 "$CTX" --port 8080 --no-api-key --no-tui > "$PROJECT_DIR/strata.log" 2>&1 &
+    elif command -v strata-inkling >/dev/null 2>&1; then
+        echo "Launching strata-inkling ($CTX, vision on, no-api-key)..."
+        strata-inkling "$CTX" --port 8080 --vision on --no-api-key --no-tui > "$PROJECT_DIR/strata.log" 2>&1 &
+    fi
     QWOPUS_PID=$!
-    for i in {1..12}; do
-        if curl -s http://127.0.0.1:8085/health 2>/dev/null | grep -q '"ok"'; then
-            echo -e "${GREEN}✔ Qwopus 3.5 9B online (PID: $QWOPUS_PID, port 8085).${NC}"
+    for i in {1..45}; do
+        if curl -s http://127.0.0.1:8080/health 2>/dev/null | grep -q '"ok"'; then
+            echo -e "${GREEN}✔ Strata AI Server online (port 8080).${NC}"
             break
         fi
         sleep 1
@@ -85,6 +92,9 @@ cleanup() {
     kill $FRONTEND_PID 2>/dev/null
     if [ -n "$QWOPUS_PID" ]; then
         kill $QWOPUS_PID 2>/dev/null
+    fi
+    if command -v strata >/dev/null 2>&1; then
+        strata launch --stop >/dev/null 2>&1 || true
     fi
     echo -e "${GREEN}All local services stopped.${NC}"
     exit 0

@@ -1006,17 +1006,8 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       />
 
       {/* Top Context & Status Bar */}
-      <div className="understanding-top-bar neo-window">
-        <div className="neo-window-header">
-          <div className="neo-window-dots">
-            <span className="dot-red" />
-            <span className="dot-yellow" />
-            <span className="dot-green" />
-          </div>
-          <span className="neo-window-title font-mono">workspace.manipulation // antigravity_checkpoints</span>
-        </div>
-
-        <div className="understanding-top-bar-body flex items-center justify-between p-3" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem 1rem' }}>
+      <div className="understanding-top-bar glass-panel">
+        <div className="understanding-top-bar-body flex items-center justify-between p-3.5" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem 1rem' }}>
           <div className="top-bar-left" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             {onBackToLibrary && (
               <button
@@ -1031,10 +1022,10 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             )}
 
             <div>
-              <h2 className="workspace-heading font-mono text-base font-bold" style={{ margin: 0, fontSize: '0.95rem' }}>
+              <h2 className="workspace-heading font-sans text-sm font-bold text-[var(--heading)]" style={{ margin: 0, fontSize: '0.95rem' }}>
                 {docSummary?.filename || 'Document Manipulation Studio'}
               </h2>
-              <div className="workspace-subheading font-mono text-xs opacity-75" style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+              <div className="workspace-subheading font-sans text-xs text-[var(--text-dim)]" style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
                 {docSummary
                   ? `Active Document \u2022 ${docSummary.page_count} pages \u2022 Invertible Mutation Calculus`
                   : 'Grounded document manipulation \u2022 Select or upload a Word document'}
@@ -1128,8 +1119,8 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
         </div>
       )}
 
-      {/* Split Workspace Layout */}
-      <div className="agentic-split-layout">
+      {/* Split Workspace Layout: Chat on Left, Document Rendering on Right */}
+      <div className="agentic-split-layout chat-left">
         {/* =========================================================================
             LEFT PANE: SCROLLABLE MAIN DOCUMENT WINDOW
             ========================================================================= */}
@@ -2409,18 +2400,9 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       {showComparisonModal && lastMutationResult && (
         <div className="modal-overlay" onClick={() => setShowComparisonModal(false)}>
           <div className="comparison-modal-card neo-window" onClick={(e) => e.stopPropagation()}>
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">comparison.region // before_after</span>
-            </div>
-
-            <div className="modal-header" style={{ padding: '0.75rem 0.5rem 0 0.5rem' }}>
+            <div className="modal-header" style={{ padding: '1rem 1rem 0 1rem' }}>
               <div>
-                <h3 className="modal-title font-mono text-base font-bold" style={{ margin: 0 }}>
+                <h3 className="modal-title font-sans text-base font-bold text-[var(--heading)]" style={{ margin: 0 }}>
                   Before vs After Region Comparison
                 </h3>
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-dim)', marginTop: '0.2rem' }}>
@@ -2553,17 +2535,8 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       {showLibraryModal && (
         <div className="modal-overlay" onClick={() => setShowLibraryModal(false)}>
           <div className="modal-card neo-window" onClick={(e) => e.stopPropagation()}>
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">library.select_document</span>
-            </div>
-
-            <div className="modal-header" style={{ padding: '0.75rem 0.5rem 0 0.5rem' }}>
-              <h3 className="modal-title font-mono text-base font-bold">Select Document from Library</h3>
+            <div className="modal-header" style={{ padding: '1rem 1rem 0 1rem' }}>
+              <h3 className="modal-title font-sans text-base font-bold text-[var(--heading)]">Select Document from Library</h3>
               <button
                 type="button"
                 className="modal-close-btn"

@@ -78,7 +78,17 @@ class InsertContentTool(BaseDocumentTool):
 
         inserted_ids = []
         base_y = 100.0
-        if target_page.elements:
+        target_el_id = kwargs.get("target_element_id") or kwargs.get("target_id")
+        insert_idx = len(target_page.elements)
+
+        if target_el_id:
+            for i, el in enumerate(target_page.elements):
+                if el.id == target_el_id:
+                    insert_idx = i + 1
+                    if el.bbox and len(el.bbox) == 4:
+                        base_y = el.bbox[3] + 15.0
+                    break
+        elif target_page.elements:
             last_el = target_page.elements[-1]
             if last_el.bbox and len(last_el.bbox) == 4:
                 base_y = max(base_y, last_el.bbox[3] + 20.0)
@@ -108,7 +118,8 @@ class InsertContentTool(BaseDocumentTool):
                 text=clean_para_text,
                 style=el_style
             )
-            target_page.elements.append(new_el)
+            target_page.elements.insert(insert_idx, new_el)
+            insert_idx += 1
             inserted_ids.append(new_id)
 
         return ToolResult(

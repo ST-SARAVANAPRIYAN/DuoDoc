@@ -44,8 +44,8 @@ function AppContent() {
   const isAuthPage = activeTab === 'login' || activeTab === 'register';
 
   return (
-    <div className="app-container">
-      {/* Show header on home & workspace pages, omit on standalone auth pages */}
+    <div className={`app-container ${!isAuthPage ? 'with-sidebar' : ''}`}>
+      {/* Show hoverable side navbar on workspace pages, omit on standalone auth pages */}
       {!isAuthPage && (
         <Header
           activeTab={activeTab}
@@ -59,7 +59,7 @@ function AppContent() {
         />
       )}
 
-      <main className="main-content">
+      <main className={`main-content ${!isAuthPage ? 'with-sidebar' : ''}`}>
         {activeTab === 'home' && (
           <HomeView
             onNavigate={handleNavigate}

@@ -6,16 +6,22 @@ Backed by MongoDB for persistent folder hierarchy, document metadata, and chat h
 import os
 import time
 import shutil
+import re
+import logging
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Query
 from pydantic import BaseModel
 from bson import ObjectId
+
+logger = logging.getLogger(__name__)
 
 from database.mongodb import get_db
 from routes.auth_routes import get_current_user
 from session_store import store_document, get_document
 from parser import DocxDocumentParser, PdfDocumentParser
 from render import render_canvas
+from config import UPLOAD_DIR
+from export.docx_exporter import DocxDocumentExporter
 
 router = APIRouter(prefix="/api/library", tags=["Document Library"])
 
@@ -448,6 +454,18 @@ def create_blank_document(
     store_document(raw_id, new_doc)
     store_document(f"{raw_id}_modified", new_doc)
 
+    # Save real physical .docx to uploads/ so ONLYOFFICE loads it seamlessly
+    clean_title = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", doc_title)
+    docx_filename = f"{raw_id}_{clean_title}.docx"
+    docx_file_path = os.path.join(UPLOAD_DIR, docx_filename)
+    try:
+        DocxDocumentExporter.export_to_file(new_doc, docx_file_path)
+        file_size = os.path.getsize(docx_file_path) if os.path.exists(docx_file_path) else 0
+    except Exception as e:
+        logger.warning(f"Failed to export initial blank DOCX: {e}")
+        docx_file_path = ""
+        file_size = 0
+
     owner_id = str(current_user.get("id") or current_user.get("_id", "system"))
     db = get_db()
     if db is not None:
@@ -458,8 +476,8 @@ def create_blank_document(
             "title": doc_title,
             "filename": filename,
             "file_type": "docx",
-            "file_path": "",
-            "file_size": 0,
+            "file_path": docx_file_path,
+            "file_size": file_size,
             "page_count": 1,
             "tags": ["docx", "blank-document"],
             "status": "ready",

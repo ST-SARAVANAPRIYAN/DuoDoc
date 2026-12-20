@@ -128,6 +128,91 @@ class DocumentManipulationAgent:
     def __init__(self, registry: Optional[DocumentToolRegistry] = None):
         self.registry = registry or get_manipulation_tool_registry()
 
+    @staticmethod
+    def _ensure_multi_clause_coverage(
+        instruction: str,
+        subtasks: List[Dict[str, Any]],
+        elements: List[DocumentElement],
+        doc: UnifiedDocument
+    ) -> List[Dict[str, Any]]:
+        """
+        Guarantees that compound instructions with multiple edits (e.g. joined by 'and', ',', ';', 'then')
+        do not lose clauses when the LLM only decomposes a subset of tasks.
+        """
+        clause_delims = r"(?:;\s*|\s+and\s+(?=[a-z])|,\s*and\s+(?=[a-z])|,\s*(?=(?:change|make|set|remove|delete|replace|update|format|add|insert|debold|italic|bold|color|font))\s*)"
+        clauses = [c.strip() for c in re.split(clause_delims, instruction, flags=re.IGNORECASE) if len(c.strip()) >= 5]
+        if len(clauses) <= 1:
+            return subtasks
+
+        from formatting import extract_intent_directives
+
+        covered_targets = set()
+        covered_props = set()
+        all_task_props = set()
+        for st in subtasks:
+            t_ids = list(st.get("target_ids", []))
+            if st.get("target_id") and st.get("target_id") not in t_ids:
+                t_ids.append(st.get("target_id"))
+            for tid in t_ids:
+                if tid:
+                    covered_targets.add(tid)
+                    for k in st.get("updates", {}).keys():
+                        covered_props.add((tid, k))
+                    if st.get("property"):
+                        covered_props.add((tid, st.get("property")))
+            for k in st.get("updates", {}).keys():
+                all_task_props.add(k)
+            if st.get("property"):
+                all_task_props.add(st.get("property"))
+            if st.get("target_text"):
+                covered_targets.add(st["target_text"].lower())
+
+        for idx, clause in enumerate(clauses):
+            dir_plan = extract_intent_directives(clause, elements)
+            c_target = dir_plan.get("target_id")
+            c_text = dir_plan.get("target_text")
+            c_updates = dir_plan.get("updates", {})
+            c_op = dir_plan.get("operation", "SET_STYLE")
+
+            is_covered = False
+            # If all requested updates in this clause are already covered for target:
+            if c_target and c_updates and all((c_target, k) in covered_props for k in c_updates.keys()):
+                is_covered = True
+            elif not c_target and not c_text and c_updates and all(k in all_task_props for k in c_updates.keys()):
+                is_covered = True
+            elif c_target and c_target in covered_targets and (not c_updates or c_op == "SET_STYLE"):
+                is_covered = True
+            elif c_text and c_text.lower() in covered_targets and (not c_updates or c_op == "SET_STYLE"):
+                is_covered = True
+            elif not c_updates and c_op == "SET_STYLE" and not c_target and not c_text:
+                is_covered = True
+
+            if not is_covered and (c_target or c_text or c_updates):
+                new_tid = c_target
+                t_ids = [new_tid] if new_tid else []
+                resolved_text = c_text
+                if not resolved_text and t_ids:
+                    found = doc.find_element(t_ids[0])
+                    if found and found[1].text:
+                        resolved_text = found[1].text.strip().split("\n")[0]
+
+                subtasks.append({
+                    "task_id": f"task_{len(subtasks) + 1}",
+                    "intent": f"Sub-task {len(subtasks) + 1}: {c_op} on {new_tid or resolved_text or 'target'} ({clause})",
+                    "target_id": new_tid,
+                    "target_query": new_tid or resolved_text or clause,
+                    "target_ids": t_ids,
+                    "target_text": resolved_text,
+                    "operation": c_op,
+                    "updates": c_updates
+                })
+                if new_tid:
+                    covered_targets.add(new_tid)
+                if resolved_text:
+                    covered_targets.add(resolved_text.lower())
+
+        return subtasks
+
     def decompose_instruction(
         self,
         doc: UnifiedDocument,
@@ -157,12 +242,13 @@ class DocumentManipulationAgent:
                 "updates": properties
             }]
 
-        # Content generation & insertion intent check
+        # Content generation & insertion intent check or blank canvas authoring
+        is_blank_doc = (len(elements) == 0 or (len(elements) <= 2 and all("start typing" in e.text.lower() or "untitled" in e.text.lower() or not e.text.strip() for e in elements)))
         is_generation_intent = bool(
             re.search(r"\b(?:generate|write|compose|create)\s+(?:an?\s+)?(?:essay|article|paper|summary|paragraph|text|content|report)\b", instruction, re.IGNORECASE) or
             re.search(r"\b(?:add|insert)\s+(?:a\s+)?(?:paragraph|heading|section|content|text)\b", instruction, re.IGNORECASE)
         )
-        if is_generation_intent:
+        if is_blank_doc or is_generation_intent:
             rich_content = generate_rich_document_content(instruction)
             return [{
                 "task_id": "task_1",
@@ -193,8 +279,8 @@ class DocumentManipulationAgent:
             qwopus = get_qwopus_client_instance()
             if not qwopus or not qwopus.is_available():
                 raise RuntimeError(
-                    "Qwopus 3.5 9B server is not active on port 8085. "
-                    "Please start it with: ./scripts/start_qwopus_server.sh"
+                    "Strata AI server is not active on port 8080/8085. "
+                    "Please start it with: strata-inkling --vision on --no-api-key (or strata-qwen4 --no-api-key)"
                 )
 
             model_plan = qwopus.plan_manipulation(image=feed_image, elements=candidate_elements, instruction=instruction)
@@ -233,7 +319,7 @@ class DocumentManipulationAgent:
                         "operation": t.get("operation", "SET_STYLE"),
                         "updates": task_updates
                     })
-                return subtasks
+                return self._ensure_multi_clause_coverage(instruction, subtasks, candidate_elements, doc)
 
             t_id = model_plan.get("target_id")
             if t_id:
@@ -248,7 +334,7 @@ class DocumentManipulationAgent:
                 found_el = doc.find_element(t_ids[0])
                 if found_el and found_el[1].text:
                     resolved_single_t_text = found_el[1].text.strip().split("\n")[0]
-            return [{
+            single_plan = [{
                 "task_id": "task_1",
                 "intent": model_plan.get("reasoning") or instruction,
                 "target_query": t_ids[0] if t_ids else (resolved_single_t_text or resolved_fallback_query),
@@ -257,6 +343,7 @@ class DocumentManipulationAgent:
                 "operation": model_plan.get("operation", "SET_STYLE"),
                 "updates": properties or model_plan.get("updates", {})
             }]
+            return self._ensure_multi_clause_coverage(instruction, single_plan, candidate_elements, doc)
 
         # Use deterministic intent directive extraction
         directives = extract_intent_directives(instruction, candidate_elements)
@@ -443,25 +530,32 @@ class DocumentManipulationAgent:
                 if not text_content or len(text_content.strip()) < 15 or any(k in text_content.lower() for k in ("generate", "write essay", "essay on")):
                     text_content = generate_rich_document_content(task.get("intent") or instruction)
                 if insert_tool:
+                    target_tid = t_ids[0] if t_ids else None
                     ins_res = insert_tool.execute(
                         doc,
                         text=text_content,
                         page_idx=page_idx,
+                        target_id=target_tid,
                         style={k: v for k, v in updates.items() if k not in ("text", "content", "operation")}
                     )
                     agent_trace.append(AgentStep(
                         step_idx=step_counter,
                         thought=f"Inserting rich structured content ({len(text_content)} chars) on Page {page_idx + 1}.",
                         tool_name="insert_content",
-                        tool_args={"text": text_content[:60] + "...", "page_idx": page_idx},
+                        tool_args={"text": text_content[:60] + "...", "page_idx": page_idx, "target_id": target_tid},
                         observation=ins_res.message,
                         success=ins_res.success,
                         metadata=ins_res.metadata
                     ).to_dict())
                     step_counter += 1
+                    resolved_t_text = task.get("target_text")
+                    if not resolved_t_text and target_tid:
+                        found_t = doc.find_element(target_tid)
+                        if found_t and found_t[1].text:
+                            resolved_t_text = found_t[1].text.strip().split("\n")[0]
                     applied_plans.append({
-                        "target_id": None,
-                        "target_text": None,
+                        "target_id": target_tid,
+                        "target_text": resolved_t_text,
                         "operation": "ADD_CONTENT",
                         "property": "content",
                         "value": text_content,
@@ -732,143 +826,167 @@ class DocumentManipulationAgent:
         page = doc.pages[page_idx] if 0 <= page_idx < len(doc.pages) else doc.pages[0]
         elements = page.elements if page else []
 
-        # Check if the query requires visual perception (logos, pictures, scanned images, charts, graphics)
-        requires_visual = bool(
-            re.search(r"\b(image|picture|photo|logo|chart|diagram|figure|graphic|drawing|scanned|badge|watermark|canvas)\b", instruction, re.IGNORECASE)
+        # Blank canvas check: if document has no elements or only placeholder text, route to authoring
+        is_blank_doc = (len(elements) == 0 or (len(elements) <= 2 and all("start typing" in e.text.lower() or "untitled" in e.text.lower() or not e.text.strip() for e in elements)))
+        is_generation_intent = bool(
+            re.search(r"\b(?:generate|write|compose|create)\s+(?:an?\s+)?(?:essay|article|paper|summary|paragraph|text|content|report)\b", instruction, re.IGNORECASE) or
+            re.search(r"\b(?:add|insert)\s+(?:a\s+)?(?:paragraph|heading|section|content|text)\b", instruction, re.IGNORECASE)
         )
-        if not requires_visual and len(doc.pages) > 1:
-            candidate_elements = [e for p in doc.pages for e in p.elements]
-            feed_image = None
-            thought_scope = f"multi-page document structure ({len(doc.pages)} pages, {len(candidate_elements)} elements)"
-        else:
-            candidate_elements = elements
-            page_img = page.get_image() if hasattr(page, "get_image") and callable(page.get_image) else None
-            if not page_img:
-                from PIL import Image
-                page_img = Image.new("RGB", (int(page.width or 612), int(page.height or 792)), color=(255, 255, 255))
-            feed_image = page_img
-            thought_scope = f"visual page {page_idx + 1} layout and AST elements"
-
-        if engine in ("qwopus-9b", "qwopus"):
-            qwopus = get_qwopus_client_instance()
-            if not qwopus or not qwopus.is_available():
-                err_msg = (
-                    "Qwopus 3.5 9B server is not active on port 8085. "
-                    "Please start it with: ./scripts/start_qwopus_server.sh"
-                )
-                logger.error(err_msg)
-                yield {"type": "error", "error": err_msg}
-                return
-
+        if is_blank_doc or is_generation_intent:
+            rich_content = generate_rich_document_content(instruction)
+            subtasks = [{
+                "task_id": "task_1",
+                "intent": f"Compose new document content from blank canvas: '{instruction}'",
+                "target_query": None,
+                "target_ids": [],
+                "target_text": None,
+                "operation": "ADD_CONTENT",
+                "updates": {"text": rich_content, "font_size": 12, "alignment": "left"}
+            }]
             yield {
                 "type": "thought_delta",
-                "delta": f"🧠 **Qwopus 3.5 9B**: Analyzing {thought_scope} for instruction: *\"{instruction}\"*...\n\n"
+                "delta": f"📝 **Authoring Engine**: Composing structured document content from blank canvas for: *\"{instruction}\"*...\n\n"
             }
+        else:
+            # Check if the query requires visual perception (logos, pictures, scanned images, charts, graphics)
+            requires_visual = bool(
+                re.search(r"\b(image|picture|photo|logo|chart|diagram|figure|graphic|drawing|scanned|badge|watermark|canvas)\b", instruction, re.IGNORECASE)
+            )
+        if not (is_blank_doc or is_generation_intent):
+            if not requires_visual and len(doc.pages) > 1:
+                candidate_elements = [e for p in doc.pages for e in p.elements]
+                feed_image = None
+                thought_scope = f"multi-page document structure ({len(doc.pages)} pages, {len(candidate_elements)} elements)"
+            else:
+                candidate_elements = elements
+                page_img = page.get_image() if hasattr(page, "get_image") and callable(page.get_image) else None
+                if not page_img:
+                    from PIL import Image
+                    page_img = Image.new("RGB", (int(page.width or 612), int(page.height or 792)), color=(255, 255, 255))
+                feed_image = page_img
+                thought_scope = f"visual page {page_idx + 1} layout and AST elements"
 
-            model_plan = None
-            try:
-                for evt in qwopus.stream_plan_manipulation(
-                    image=feed_image,
-                    elements=candidate_elements,
-                    instruction=instruction,
-                    target_id=target_id
-                ):
-                    if evt["type"] == "thought_delta":
-                        yield evt
-                    elif evt["type"] == "plan":
-                        model_plan = evt["plan"]
-            except Exception as e:
-                err_msg = f"Qwopus 3.5 9B model inference failed: {str(e)}"
-                logger.error(err_msg)
-                yield {"type": "error", "error": err_msg}
-                return
+            if engine in ("qwopus-9b", "qwopus"):
+                qwopus = get_qwopus_client_instance()
+                if not qwopus or not qwopus.is_available():
+                    err_msg = (
+                        "Strata AI server is not active on port 8080/8085. "
+                        "Please start it with: strata-inkling --vision on --no-api-key (or strata-qwen4 --no-api-key)"
+                    )
+                    logger.error(err_msg)
+                    yield {"type": "error", "error": err_msg}
+                    return
 
-            if not model_plan:
-                err_msg = "Qwopus 3.5 9B did not return a valid manipulation plan."
-                logger.error(err_msg)
-                yield {"type": "error", "error": err_msg}
-                return
+                yield {
+                    "type": "thought_delta",
+                    "delta": f"🧠 **Qwopus 3.5 9B**: Analyzing {thought_scope} for instruction: *\"{instruction}\"*...\n\n"
+                }
 
-            # Fallback query extraction if model did not return a valid element ID
-            det_dir = extract_intent_directives(instruction, candidate_elements)
-            resolved_fallback_query = target_text or det_dir.get("target_text") or det_dir.get("target_id")
-            if not resolved_fallback_query:
-                keywords = [w for w in re.split(r"[^a-zA-Z0-9]+", instruction.lower()) if len(w) >= 4 and w not in {"change", "make", "color", "colour", "font", "size", "into", "with", "this", "that", "section", "part"}]
-                resolved_fallback_query = keywords[0] if keywords else instruction
+                model_plan = None
+                try:
+                    for evt in qwopus.stream_plan_manipulation(
+                        image=feed_image,
+                        elements=candidate_elements,
+                        instruction=instruction,
+                        target_id=target_id
+                    ):
+                        if evt["type"] == "thought_delta":
+                            yield evt
+                        elif evt["type"] == "plan":
+                            model_plan = evt["plan"]
+                except Exception as e:
+                    err_msg = f"Qwopus 3.5 9B model inference failed: {str(e)}"
+                    logger.error(err_msg)
+                    yield {"type": "error", "error": err_msg}
+                    return
 
-            if "tasks" in model_plan and isinstance(model_plan["tasks"], list) and len(model_plan["tasks"]) > 0:
-                subtasks = []
-                for idx, t in enumerate(model_plan["tasks"]):
-                    t_id_raw = t.get("target_id")
-                    clean_t_id = re.sub(r"[\[\]\"']", "", str(t_id_raw)).strip() if t_id_raw else None
-                    if clean_t_id and clean_t_id.lower() in ("null", "none", "", "undefined"):
-                        clean_t_id = None
-                    task_t_ids = [clean_t_id] if clean_t_id else ([target_id] if target_id else [])
-                    if clean_t_id:
-                        found_target = doc.find_element(clean_t_id)
+                if not model_plan:
+                    err_msg = "Qwopus 3.5 9B did not return a valid manipulation plan."
+                    logger.error(err_msg)
+                    yield {"type": "error", "error": err_msg}
+                    return
+
+                # Fallback query extraction if model did not return a valid element ID
+                det_dir = extract_intent_directives(instruction, candidate_elements)
+                resolved_fallback_query = target_text or det_dir.get("target_text") or det_dir.get("target_id")
+                if not resolved_fallback_query:
+                    keywords = [w for w in re.split(r"[^a-zA-Z0-9]+", instruction.lower()) if len(w) >= 4 and w not in {"change", "make", "color", "colour", "font", "size", "into", "with", "this", "that", "section", "part"}]
+                    resolved_fallback_query = keywords[0] if keywords else instruction
+
+                if "tasks" in model_plan and isinstance(model_plan["tasks"], list) and len(model_plan["tasks"]) > 0:
+                    subtasks = []
+                    for idx, t in enumerate(model_plan["tasks"]):
+                        t_id_raw = t.get("target_id")
+                        clean_t_id = re.sub(r"[\[\]\"']", "", str(t_id_raw)).strip() if t_id_raw else None
+                        if clean_t_id and clean_t_id.lower() in ("null", "none", "", "undefined"):
+                            clean_t_id = None
+                        task_t_ids = [clean_t_id] if clean_t_id else ([target_id] if target_id else [])
+                        if clean_t_id:
+                            found_target = doc.find_element(clean_t_id)
+                            if found_target:
+                                page_idx = found_target[0]
+                        task_updates = t.get("updates", {})
+                        if not isinstance(task_updates, dict):
+                            task_updates = {}
+                        if t.get("property") and "value" in t:
+                            task_updates.setdefault(t["property"], t["value"])
+                        resolved_task_t_text = t.get("target_text")
+                        if not resolved_task_t_text and task_t_ids:
+                            found_target = doc.find_element(task_t_ids[0])
+                            if found_target and found_target[1].text:
+                                resolved_task_t_text = found_target[1].text.strip().split("\n")[0]
+                        subtasks.append({
+                            "task_id": f"task_{idx + 1}",
+                            "intent": t.get("reasoning") or f"Sub-task {idx + 1}: {t.get('operation', 'SET_STYLE')} on {clean_t_id or 'target'}",
+                            "target_query": clean_t_id if clean_t_id else (resolved_task_t_text or resolved_fallback_query),
+                            "target_ids": task_t_ids,
+                            "target_text": resolved_task_t_text,
+                            "operation": t.get("operation", "SET_STYLE"),
+                            "updates": task_updates
+                        })
+                else:
+                    t_id = model_plan.get("target_id")
+                    if t_id:
+                        t_id = re.sub(r"[\[\]\"']", "", str(t_id)).strip()
+                        if t_id.lower() in ("null", "none", "", "undefined"):
+                            t_id = None
+                    if target_id and not t_id:
+                        t_id = target_id
+                    t_ids = [t_id] if t_id else []
+                    if t_id:
+                        found_target = doc.find_element(t_id)
                         if found_target:
                             page_idx = found_target[0]
-                    task_updates = t.get("updates", {})
-                    if not isinstance(task_updates, dict):
-                        task_updates = {}
-                    if t.get("property") and "value" in t:
-                        task_updates.setdefault(t["property"], t["value"])
-                    resolved_task_t_text = t.get("target_text")
-                    if not resolved_task_t_text and task_t_ids:
-                        found_target = doc.find_element(task_t_ids[0])
+                    resolved_single_t_text = target_text or model_plan.get("target_text")
+                    if not resolved_single_t_text and t_ids:
+                        found_target = doc.find_element(t_ids[0])
                         if found_target and found_target[1].text:
-                            resolved_task_t_text = found_target[1].text.strip().split("\n")[0]
-                    subtasks.append({
-                        "task_id": f"task_{idx + 1}",
-                        "intent": t.get("reasoning") or f"Sub-task {idx + 1}: {t.get('operation', 'SET_STYLE')} on {clean_t_id or 'target'}",
-                        "target_query": clean_t_id if clean_t_id else (resolved_task_t_text or resolved_fallback_query),
-                        "target_ids": task_t_ids,
-                        "target_text": resolved_task_t_text,
-                        "operation": t.get("operation", "SET_STYLE"),
-                        "updates": task_updates
-                    })
-            else:
-                t_id = model_plan.get("target_id")
-                if t_id:
-                    t_id = re.sub(r"[\[\]\"']", "", str(t_id)).strip()
-                    if t_id.lower() in ("null", "none", "", "undefined"):
-                        t_id = None
-                if target_id and not t_id:
-                    t_id = target_id
-                t_ids = [t_id] if t_id else []
-                if t_id:
-                    found_target = doc.find_element(t_id)
-                    if found_target:
-                        page_idx = found_target[0]
-                resolved_single_t_text = target_text or model_plan.get("target_text")
-                if not resolved_single_t_text and t_ids:
-                    found_target = doc.find_element(t_ids[0])
-                    if found_target and found_target[1].text:
-                        resolved_single_t_text = found_target[1].text.strip().split("\n")[0]
+                            resolved_single_t_text = found_target[1].text.strip().split("\n")[0]
 
-                subtasks = [{
-                    "task_id": "task_1",
-                    "intent": model_plan.get("reasoning") or instruction,
-                    "target_query": t_ids[0] if t_ids else (resolved_single_t_text or resolved_fallback_query),
-                    "target_ids": t_ids,
-                    "target_text": resolved_single_t_text,
-                    "operation": model_plan.get("operation", "SET_STYLE"),
-                    "updates": properties or model_plan.get("updates", {})
-                }]
-        else:
-            yield {
-                "type": "thought_delta",
-                "delta": f"⚙️ **Deterministic Engine**: Decomposing instruction: *\"{instruction}\"*...\n"
-            }
-            subtasks = self.decompose_instruction(
-                doc=doc,
-                instruction=instruction,
-                page_idx=page_idx,
-                target_id=target_id,
-                target_text=target_text,
-                properties=properties,
-                engine="deterministic"
-            )
+                    subtasks = [{
+                        "task_id": "task_1",
+                        "intent": model_plan.get("reasoning") or instruction,
+                        "target_query": t_ids[0] if t_ids else (resolved_single_t_text or resolved_fallback_query),
+                        "target_ids": t_ids,
+                        "target_text": resolved_single_t_text,
+                        "operation": model_plan.get("operation", "SET_STYLE"),
+                        "updates": properties or model_plan.get("updates", {})
+                    }]
+                subtasks = self._ensure_multi_clause_coverage(instruction, subtasks, candidate_elements, doc)
+            else:
+                yield {
+                    "type": "thought_delta",
+                    "delta": f"⚙️ **Deterministic Engine**: Decomposing instruction: *\"{instruction}\"*...\n"
+                }
+                subtasks = self.decompose_instruction(
+                    doc=doc,
+                    instruction=instruction,
+                    page_idx=page_idx,
+                    target_id=target_id,
+                    target_text=target_text,
+                    properties=properties,
+                    engine="deterministic"
+                )
 
         yield {
             "type": "task_decomposition",
@@ -946,9 +1064,11 @@ class DocumentManipulationAgent:
                 if not text_content or len(text_content.strip()) < 15 or any(k in text_content.lower() for k in ("generate", "write essay", "essay on")):
                     text_content = generate_rich_document_content(task.get("intent") or instruction)
                 if insert_tool:
+                    target_tid = t_ids[0] if t_ids else None
                     ins_args = {
                         "text": text_content,
                         "page_idx": page_idx,
+                        "target_id": target_tid,
                         "style": {k: v for k, v in updates.items() if k not in ("text", "content", "operation")}
                     }
                     yield {"type": "tool_call", "tool": "insert_content", "args": ins_args}
@@ -959,9 +1079,14 @@ class DocumentManipulationAgent:
                         "summary": ins_res.message,
                         "output": ins_res.output
                     }
+                    resolved_t_text = task.get("target_text")
+                    if not resolved_t_text and target_tid:
+                        found_t = doc.find_element(target_tid)
+                        if found_t and found_t[1].text:
+                            resolved_t_text = found_t[1].text.strip().split("\n")[0]
                     applied_plans.append({
-                        "target_id": None,
-                        "target_text": None,
+                        "target_id": target_tid,
+                        "target_text": resolved_t_text,
                         "operation": "ADD_CONTENT",
                         "property": "content",
                         "value": text_content,

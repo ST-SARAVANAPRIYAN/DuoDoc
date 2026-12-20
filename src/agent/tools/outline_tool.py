@@ -83,12 +83,13 @@ class GetDocumentOutlineTool(BaseDocumentTool):
                         "bbox": el.bbox
                     })
 
-        markdown_lines = [f"### Document Outline ({len(doc.pages)} Pages Total)\n"]
-        for item in outline_items:
-            icon = "📑" if item["type"] == "section_heading" else ("📊" if item["type"] == "table" else "🖼️")
+        markdown_lines = [f"Document Outline ({len(doc.pages)} pages):"]
+        for item in outline_items[:60]:
             markdown_lines.append(
-                f"- {icon} **[Page {item['page']}]** `{item['element_id']}`: {item['title']}"
+                f"- [p{item['page']}] #{item['element_id']} ({item['type']}): {item['title'][:90]}"
             )
+        if len(outline_items) > 60:
+            markdown_lines.append(f"... ({len(outline_items) - 60} more items)")
 
         return ToolResult(
             success=True,
@@ -100,3 +101,15 @@ class GetDocumentOutlineTool(BaseDocumentTool):
                 "items": outline_items
             }
         )
+
+
+def format_compact_outline(doc: UnifiedDocument, max_items: int = 40) -> str:
+    """Produces a low-token document TOC for the static KV-cache prefix."""
+    res = GetDocumentOutlineTool().execute(doc)
+    items = res.metadata.get("items", []) if res.metadata else []
+    lines = [f"Document: {doc.document_id} ({len(doc.pages)} pages)"]
+    for item in items[:max_items]:
+        lines.append(f"[p{item['page']}] #{item['element_id']} ({item['type']}): {item['title'][:80]}")
+    if len(items) > max_items:
+        lines.append(f"... (+{len(items) - max_items} more outline items)")
+    return "\n".join(lines)

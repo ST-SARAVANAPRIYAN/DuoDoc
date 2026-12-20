@@ -137,20 +137,15 @@ export async function streamQA({
               args: payload.args || {},
             });
           }
-          if (onThoughtDelta) {
-            onThoughtDelta(`\n> 🛠️ **Agent Action**: Calling tool \`${payload.tool}\` with \`${JSON.stringify(payload.args || {})}\`...\n`);
-          }
         } else if (payload.type === 'tool_result') {
           if (onAgentStep) {
             onAgentStep({
               type: 'tool_result',
               tool: payload.tool,
+              success: payload.success !== false,
               summary: payload.summary || '',
               output: payload.output || '',
             });
-          }
-          if (onThoughtDelta) {
-            onThoughtDelta(`> 📋 **Observation**: ${payload.summary || 'Retrieved results.'}\n\n`);
           }
         } else if (payload.type === 'answer_delta') {
           if (onAnswerDelta) onAnswerDelta(payload.delta);
@@ -363,4 +358,11 @@ export async function getCheckpoints(documentId) {
 
 export function getExportUrl(docId) {
   return `${API_BASE}/export/${docId}`;
+}
+
+export function prefillDocument(documentId) {
+  if (!documentId) return;
+  fetch(`${API_BASE}/intelligence/prefill/${documentId}`, {
+    method: 'POST',
+  }).catch(() => {});
 }

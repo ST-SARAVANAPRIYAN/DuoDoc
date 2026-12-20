@@ -57,20 +57,9 @@ export default function RegisterView({ onNavigate }) {
 
         {/* Register Window Card */}
         <div className="auth-window neo-window">
-          {/* Header */}
-          <div className="neo-window-header">
-            <div className="neo-window-dots">
-              <span className="dot-red" />
-              <span className="dot-yellow" />
-              <span className="dot-green" />
-            </div>
-            <span className="neo-window-title font-mono">auth.register // new_profile</span>
-            <span className="font-mono text-[10px] opacity-60">v3.5</span>
-          </div>
-
           <div className="auth-window-body">
             <div className="auth-header-block">
-              <h1 className="auth-title">Create DocuMind Account</h1>
+              <h1 className="auth-title">Create DuoDoc Account</h1>
               <p className="auth-subtitle">
                 Join the local document intelligence workspace. Create custom categories, organize PDFs/DOCX, and query with grounded VLM models.
               </p>
@@ -91,7 +80,7 @@ export default function RegisterView({ onNavigate }) {
                   <input
                     type="text"
                     className="neo-input"
-                    placeholder="e.g. Saravana Priyan"
+                    placeholder="e.g. Alex Morgan"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     disabled={isLoading}

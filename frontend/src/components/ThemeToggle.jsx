@@ -7,16 +7,20 @@ export default function ThemeToggle() {
   });
 
   const applyThemeToDOM = (t) => {
-    const isSakura = t === 'sakura';
-    document.documentElement.setAttribute('data-theme', t);
-    document.body.setAttribute('data-theme', t);
+    const isLight = t === 'light' || t === 'sakura';
+    const activeTheme = isLight ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', activeTheme);
+    document.body.setAttribute('data-theme', activeTheme);
 
     const rootEl = document.getElementById('root');
     if (rootEl) {
-      rootEl.classList.toggle('theme-sakura', isSakura);
+      rootEl.classList.toggle('theme-light', isLight);
+      rootEl.classList.toggle('theme-sakura', isLight);
     }
-    document.body.classList.toggle('theme-sakura', isSakura);
-    document.documentElement.classList.toggle('theme-sakura', isSakura);
+    document.body.classList.toggle('theme-light', isLight);
+    document.body.classList.toggle('theme-sakura', isLight);
+    document.documentElement.classList.toggle('theme-light', isLight);
+    document.documentElement.classList.toggle('theme-sakura', isLight);
   };
 
   useEffect(() => {
@@ -38,7 +42,7 @@ export default function ThemeToggle() {
       return;
     }
 
-    // Modern View Transitions API with expanding circular clip-path (portfolio style)
+    // Modern View Transitions API with expanding circular clip-path
     const transition = document.startViewTransition(() => {
       applyThemeToDOM(newTheme);
       setTheme(newTheme);
@@ -66,27 +70,29 @@ export default function ThemeToggle() {
     });
   };
 
+  const isLightActive = theme === 'light' || theme === 'sakura';
+
   return (
     <div className="neo-theme-switch theme-switch" role="group" aria-label="Theme switcher">
       <button
         type="button"
         id="themeDarkBtn"
-        className={`neo-theme-btn theme-switch-btn ${theme === 'dark' ? 'active' : ''}`}
+        className={`neo-theme-btn theme-switch-btn ${!isLightActive ? 'active' : ''}`}
         onClick={(e) => toggleTheme('dark', e)}
-        title="Switch to Dark Blueprint Theme"
+        title="Switch to Warm Titanium Dark Theme"
       >
         <Moon size={12} className="theme-icon inline mr-1" />
-        <span>Dark</span>
+        <span>Titanium</span>
       </button>
       <button
         type="button"
-        id="themeSakuraBtn"
-        className={`neo-theme-btn theme-switch-btn ${theme === 'sakura' ? 'active' : ''}`}
-        onClick={(e) => toggleTheme('sakura', e)}
-        title="Switch to Sakura Light Theme"
+        id="themeLightBtn"
+        className={`neo-theme-btn theme-switch-btn ${isLightActive ? 'active' : ''}`}
+        onClick={(e) => toggleTheme('light', e)}
+        title="Switch to Paper Cream Light Theme"
       >
         <Sun size={12} className="theme-icon inline mr-1" />
-        <span>Sakura</span>
+        <span>Cream</span>
       </button>
     </div>
   );

@@ -81,14 +81,15 @@ def get_system_status() -> Dict[str, Any]:
                 "is_local_path": os.path.exists(VLM_MODEL_PATH)
             },
             "qwopus": {
+                "engine": "strata",
+                "model_identifier": "inkling-2-mini-sq-10 / qwen4-35b-a3b",
                 "model_available": any(
                     os.path.exists(p) for p in [
-                        "models/qwopus/Qwopus3.5-9B-v3.Q4_K_M.gguf",
-                        os.path.expanduser("~/Qwopus3.5-9B-v3.Q4_K_M.gguf"),
-                        os.path.expanduser("~/Downloads/Qwopus3.5-9B-v3.Q4_K_M.gguf")
+                        os.path.expanduser("~/models/inkling-2-mini/Inkling-2-Mini-SQ-10.strata"),
+                        os.path.expanduser("~/models/qwen4-ista/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"),
                     ]
                 ),
-                "server_port": 8085
+                "server_port": 8080
             }
         }
     }

@@ -58,16 +58,24 @@ export default function AuthModal({ isOpen, onClose }) {
   return (
     <div className="neo-modal-backdrop" onClick={onClose}>
       <div className="neo-modal-window neo-window auth-modal-box" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="neo-window-header">
-          <div className="neo-window-dots">
-            <span className="dot-red" onClick={onClose} style={{ cursor: 'pointer' }} />
-            <span className="dot-yellow" />
-            <span className="dot-green" />
+        {/* Modern Clean Header */}
+        <div className="modal-header-clean flex items-center justify-between p-4 pb-3 border-b border-[var(--border-color)]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[var(--accent)]/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
+              <User size={15} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--heading)]">Account &amp; Access</h3>
+              <p className="text-[11px] text-[var(--text-dim)]">Role-based access &amp; session control</p>
+            </div>
           </div>
-          <span className="neo-window-title font-mono">access_control.sys // 2-roles</span>
-          <button className="neo-close-btn" onClick={onClose} aria-label="Close modal">
-            <X size={15} />
+          <button
+            type="button"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-dim)] hover:text-[var(--heading)] hover:bg-[var(--bg-soft)] transition-colors"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
+            <X size={16} />
           </button>
         </div>
 

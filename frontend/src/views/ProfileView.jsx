@@ -112,19 +112,6 @@ export default function ProfileView({ onNavigate, onSelectDocument }) {
 
         {/* Profile Main Window */}
         <div className="neo-window profile-window">
-          {/* Window Header */}
-          <div className="neo-window-header">
-            <div className="neo-window-dots">
-              <span className="dot-red" />
-              <span className="dot-yellow" />
-              <span className="dot-green" />
-            </div>
-            <span className="neo-window-title font-mono">
-              user_profile.cfg // {user?.username || 'user'} [{currentRole.toUpperCase()}]
-            </span>
-            <span className="font-mono text-[10px] opacity-60">DOCUMIND v3.5</span>
-          </div>
-
           <div className="neo-window-body profile-body">
             {/* User Identity Banner */}
             <div className="profile-identity-card neo-card">
@@ -146,7 +133,7 @@ export default function ProfileView({ onNavigate, onSelectDocument }) {
                 <div className="profile-meta-tags font-mono">
                   <span className="profile-meta-item">@{user?.username || 'guest'}</span>
                   <span className="profile-meta-divider">&bull;</span>
-                  <span className="profile-meta-item">{user?.email || 'user@documind.local'}</span>
+                  <span className="profile-meta-item">{user?.email || 'user@duodoc.local'}</span>
                   <span className="profile-meta-divider">&bull;</span>
                   <span className="profile-meta-item">
                     Member since {user?.created_at ? new Date(user.created_at * 1000).toLocaleDateString() : 'Active Session'}

@@ -1,5 +1,17 @@
-import React from 'react';
-import { Folder, MessageSquare, Sliders, User, Sparkles, LogIn, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Folder,
+  MessageSquare,
+  Sliders,
+  User,
+  Sparkles,
+  Layers,
+  Cpu,
+  Home,
+  ChevronRight,
+  Sun,
+  Moon
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from './ThemeToggle';
 
@@ -14,161 +26,136 @@ export default function Header({
   selectedDocument
 }) {
   const { user } = useAuth();
+  const [isHovered, setIsHovered] = useState(false);
   const isGpu = systemStatus?.device === 'cuda';
-  const isLanding = activeTab === 'home';
 
-  // Landing Header for Homepage (Clean, No bulky workspace navbar)
-  if (isLanding) {
-    return (
-      <header className="app-header landing-header neo-header">
-        <div className="header-left-group">
-          <div className="neo-window-dots" aria-hidden="true">
-            <span className="dot-red" />
-            <span className="dot-yellow" />
-            <span className="dot-green" />
+  const navItems = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'library', label: '1. Library', icon: Folder },
+    {
+      id: 'understanding',
+      label: '2. QA & Chat',
+      icon: MessageSquare,
+      hasDot: Boolean(selectedDocument),
+      dotTitle: selectedDocument ? `Active: ${selectedDocument.filename}` : undefined
+    },
+    { id: 'specs', label: '3. Specs', icon: Sliders },
+    { id: 'manipulation', label: '4. Manipulation', icon: Sparkles }
+  ];
+
+  return (
+    <aside
+      className={`app-sidebar hoverable-sidebar ${isHovered ? 'expanded' : ''}`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      aria-label="Application navigation"
+    >
+      {/* Top Section: Brand & Navigation */}
+      <div className="sidebar-top">
+        {/* Brand Monogram & Full Logo */}
+        <div
+          className="sidebar-brand cursor-pointer"
+          onClick={() => setActiveTab('home')}
+          title="DuoDoc // Multimodal Intelligence"
+        >
+          <div className="brand-icon-box">
+            <Layers size={20} className="brand-logo-icon" />
           </div>
-
-          <div className="brand cursor-pointer" onClick={() => setActiveTab('home')}>
-            <span className="brand-name">DOCUMIND</span>
+          <div className="brand-text-block">
+            <span className="brand-name">DUODOC</span>
             <span className="brand-sub">MULTIMODAL INTELLIGENCE</span>
           </div>
         </div>
 
-        <div className="landing-header-right">
-          <nav className="landing-quick-nav">
-            <button
-              type="button"
-              className="landing-nav-link"
-              onClick={() => setActiveTab('library')}
-            >
-              Document Library
-            </button>
-            <button
-              type="button"
-              className="landing-nav-link"
-              onClick={() => setActiveTab('understanding')}
-            >
-              QA Workspace
-            </button>
-            <button
-              type="button"
-              className="landing-nav-link"
-              onClick={() => setActiveTab('specs')}
-            >
-              Specs
-            </button>
-          </nav>
+        {/* Navigation Tabs */}
+        <nav className="sidebar-nav-menu">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
 
-          <ThemeToggle />
-
-          <button
-            type="button"
-            className="neo-btn-primary landing-signin-btn"
-            onClick={() => setActiveTab(user && user.username !== 'guest' ? 'profile' : 'login')}
-            title={user && user.username !== 'guest' ? 'View Profile' : 'Sign In'}
-          >
-            <User size={13} />
-            <span>{user && user.username !== 'guest' ? user.name || user.username : 'Sign In'}</span>
-          </button>
-        </div>
-      </header>
-    );
-  }
-
-  // Full Workspace Header (Used inside Library, QA Chat, Specs, Manipulation)
-  return (
-    <header className="app-header neo-header">
-      <div className="header-left-group">
-        <div className="neo-window-dots" aria-hidden="true">
-          <span className="dot-red" />
-          <span className="dot-yellow" />
-          <span className="dot-green" />
-        </div>
-
-        <div className="brand cursor-pointer" onClick={() => setActiveTab('home')} title="Return to Homepage">
-          <span className="brand-name">DOCUMIND</span>
-          <span className="brand-sub">INTELLIGENCE HUB</span>
-        </div>
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+                title={item.label}
+              >
+                <div className="nav-item-icon-wrap">
+                  <Icon size={18} />
+                  {item.hasDot && (
+                    <span className="active-doc-badge-dot" title={item.dotTitle} />
+                  )}
+                </div>
+                <span className="nav-item-label">{item.label}</span>
+                {isActive && isHovered && (
+                  <span className="active-nav-indicator" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
-      <nav className="nav-tabs neo-tabs">
-        <button
-          type="button"
-          className={`nav-tab-btn ${activeTab === 'library' ? 'active' : ''}`}
-          onClick={() => setActiveTab('library')}
-        >
-          <Folder size={14} />
-          <span>1. Library</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-tab-btn ${activeTab === 'understanding' ? 'active' : ''}`}
-          onClick={() => setActiveTab('understanding')}
-        >
-          <MessageSquare size={14} />
-          <span>2. QA &amp; Chat</span>
-          {selectedDocument && <span className="active-doc-badge-dot" title={`Active: ${selectedDocument.filename}`} />}
-        </button>
-
-        <button
-          type="button"
-          className={`nav-tab-btn ${activeTab === 'specs' ? 'active' : ''}`}
-          onClick={() => setActiveTab('specs')}
-        >
-          <Sliders size={14} />
-          <span>3. Specs</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-tab-btn ${activeTab === 'manipulation' ? 'active' : ''}`}
-          onClick={() => setActiveTab('manipulation')}
-        >
-          <Sparkles size={14} />
-          <span>4. Manipulation</span>
-        </button>
-      </nav>
-
-      <div className="header-actions">
-        <div className="engine-selector">
-          <span className="engine-label font-mono text-[11px] opacity-70">Engine:</span>
-          <select
-            className="engine-select-dropdown"
-            value={activeEngine}
-            onChange={(e) => setActiveEngine(e.target.value)}
-          >
-            <option value="qwopus-9b">Qwopus 3.5 9B (Claude Distilled)</option>
-            <option value="dual-layer-vlm">Dual-Layer VLM (Qwen2-VL-2B)</option>
-            <option value="custom-compact">Custom Compact Baseline (~3.9M)</option>
-          </select>
+      {/* Bottom Section: Controls, System, Theme & Profile */}
+      <div className="sidebar-bottom">
+        {/* Engine Selector */}
+        <div className="sidebar-engine-box" title={`Active Engine: ${activeEngine}`}>
+          <div className="sidebar-icon-wrap">
+            <Cpu size={16} className="text-accent opacity-90" />
+          </div>
+          <div className="sidebar-engine-content">
+            <span className="sidebar-engine-caption">ENGINE</span>
+            <select
+              className="sidebar-engine-select"
+              value={activeEngine}
+              onChange={(e) => setActiveEngine(e.target.value)}
+            >
+              <option value="qwopus-9b">Strata AI (Qwen4 / Inkling-2)</option>
+              <option value="dual-layer-vlm">Dual-Layer VLM (Qwen2-VL)</option>
+              <option value="custom-compact">Custom Baseline (~3.9M)</option>
+            </select>
+          </div>
         </div>
 
-        <ThemeToggle />
-
+        {/* System Hardware Status */}
         <button
           type="button"
-          className="neo-btn-user"
-          onClick={() => setActiveTab('profile')}
-          title="Account Settings & Profile View"
+          className="sidebar-status-btn"
+          onClick={onOpenStatusModal}
+          title={isGpu ? 'RTX 4050 6GB • CUDA Active' : 'CPU Baseline Mode'}
         >
-          <User size={13} />
-          <span className="user-name-text">{user?.name || user?.username || 'Guest'}</span>
-          <span className={`role-pill role-${user?.role || 'user'}`}>
-            {(user?.role || 'user').toUpperCase()}
+          <span className="status-dot flex-shrink-0" />
+          <span className="sidebar-status-label truncate">
+            {isGpu ? 'RTX 4050 CUDA' : 'CPU Mode'}
           </span>
         </button>
 
+        {/* Theme Switcher */}
+        <div className="sidebar-theme-wrap">
+          <ThemeToggle />
+        </div>
+
+        {/* User Account / Profile */}
         <button
           type="button"
-          className="status-badge-btn"
-          onClick={onOpenStatusModal}
-          title="Click to view hardware & checkpoint status"
+          className="sidebar-user-btn"
+          onClick={() => setActiveTab(user && user.username !== 'guest' ? 'profile' : 'login')}
+          title={user && user.username !== 'guest' ? 'Account Profile' : 'Sign In'}
         >
-          <span className="status-dot"></span>
-          <span>{isGpu ? 'RTX 4050 CUDA' : 'CPU Mode'}</span>
+          <div className="sidebar-user-avatar">
+            <User size={15} />
+          </div>
+          <div className="sidebar-user-info">
+            <span className="sidebar-username truncate">
+              {user && user.username !== 'guest' ? user.name || user.username : 'Sign In'}
+            </span>
+            <span className={`role-pill role-${user?.role || 'user'}`}>
+              {(user?.role || 'user').toUpperCase()}
+            </span>
+          </div>
         </button>
       </div>
-    </header>
+    </aside>
   );
 }

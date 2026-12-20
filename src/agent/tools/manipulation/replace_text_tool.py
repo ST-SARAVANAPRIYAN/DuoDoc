@@ -85,14 +85,17 @@ class ReplaceTextTool(BaseDocumentTool):
             else:
                 elem.text = elem.text.replace(sub_string, new_text, 1)
         else:
-            # Preserve label if element has a key-value colon pattern (e.g. "NAME : SARAVANA" -> "NAME : sardheesh m")
+            # Preserve label and tab indentation if element has a key-value colon pattern (e.g. "\tNAME\t : SARAVANA" -> "\tNAME\t : sardheesh m")
             if ":" in elem.text:
-                parts = elem.text.split(":", 1)
-                prefix = parts[0].strip()
-                if not new_text.lower().startswith(prefix.lower()):
-                    elem.text = f"{prefix} : {new_text.strip()}"
+                import re
+                prefix, old_val = elem.text.split(":", 1)
+                clean_new = new_text.strip()
+                prefix_clean = prefix.strip()
+                if prefix_clean and clean_new.lower().startswith(prefix_clean.lower()):
+                    after_prefix = re.sub(rf"^{re.escape(prefix_clean)}\s*:\s*", "", clean_new, flags=re.IGNORECASE)
+                    elem.text = f"{prefix}: {after_prefix}"
                 else:
-                    elem.text = new_text
+                    elem.text = f"{prefix}: {clean_new}"
             else:
                 elem.text = new_text
 

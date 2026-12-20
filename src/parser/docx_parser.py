@@ -214,6 +214,7 @@ class DocxDocumentParser(BaseDocumentParser):
         """
         # Extract underlying python-docx table rows to match borderless layout tables
         docx_tables_rows = []
+        docx_para_aligns = {}
         try:
             docx_obj = Document(file_path)
             for t in docx_obj.tables:
@@ -221,8 +222,14 @@ class DocxDocumentParser(BaseDocumentParser):
                     cells = [c.text.strip() for c in r.cells if c.text.strip()]
                     if len(cells) >= 2:
                         docx_tables_rows.append(cells)
+            for p in docx_obj.paragraphs:
+                p_clean = " ".join(p.text.split()).strip().lower()
+                if p_clean and p.alignment is not None:
+                    align_val = ALIGN_LOOKUP.get(p.alignment, "left")
+                    docx_para_aligns[p_clean] = align_val
         except Exception:
             docx_tables_rows = []
+            docx_para_aligns = {}
 
         pdf_doc = pymupdf.open(expected_pdf)
         pages: List[DocumentPage] = []
@@ -355,21 +362,36 @@ class DocxDocumentParser(BaseDocumentParser):
                 else:
                     elem_type = "paragraph"
 
-                b_mid_x = (b_bbox[0] + b_bbox[2]) / 2.0
-                page_mid_x = page_w / 2.0
-                b_width = b_bbox[2] - b_bbox[0]
-                left_margin = b_bbox[0]
-                right_margin = page_w - b_bbox[2]
-                margin_diff = abs(left_margin - right_margin)
-                is_centered = (
-                    abs(b_mid_x - page_mid_x) < (page_w * 0.06)
-                    and (b_width < (page_w * 0.72) or margin_diff < (page_w * 0.08))
-                    and left_margin > (page_w * 0.04)
-                )
-                if is_centered:
-                    elem_alignment = "center"
+                # Check ground truth alignment from docx if available
+                clean_full = " ".join(full_text.split()).strip().lower()
+                if clean_full in docx_para_aligns:
+                    elem_alignment = docx_para_aligns[clean_full]
                 else:
-                    elem_alignment = "left"
+                    b_mid_x = (b_bbox[0] + b_bbox[2]) / 2.0
+                    page_mid_x = page_w / 2.0
+                    b_width = b_bbox[2] - b_bbox[0]
+                    left_margin = b_bbox[0]
+                    right_margin = page_w - b_bbox[2]
+                    margin_diff = abs(left_margin - right_margin)
+
+                    is_form_field = ":" in full_text or "\t" in full_text
+                    is_centered = (
+                        not is_form_field
+                        and abs(b_mid_x - page_mid_x) < (page_w * 0.04)
+                        and margin_diff < (page_w * 0.06)
+                        and left_margin > (page_w * 0.06)
+                    )
+                    is_right = (
+                        not is_form_field
+                        and right_margin < (page_w * 0.12)
+                        and left_margin > (page_w * 0.35)
+                    )
+                    if is_centered:
+                        elem_alignment = "center"
+                    elif is_right:
+                        elem_alignment = "right"
+                    else:
+                        elem_alignment = "left"
 
                 elem = DocumentElement(
                     id=f"{elem_type}_{p_idx}_{text_counter}",

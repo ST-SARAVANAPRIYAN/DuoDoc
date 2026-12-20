@@ -61,20 +61,9 @@ export default function LoginView({ onNavigate }) {
 
         {/* Login Card */}
         <div className="auth-window neo-window">
-          {/* Header */}
-          <div className="neo-window-header">
-            <div className="neo-window-dots">
-              <span className="dot-red" />
-              <span className="dot-yellow" />
-              <span className="dot-green" />
-            </div>
-            <span className="neo-window-title font-mono">auth.login // credentials</span>
-            <span className="font-mono text-[10px] opacity-60">v3.5</span>
-          </div>
-
           <div className="auth-window-body">
             <div className="auth-header-block">
-              <h1 className="auth-title">Welcome to DocuMind</h1>
+              <h1 className="auth-title">Welcome to DuoDoc</h1>
               <p className="auth-subtitle">
                 Sign in to manage custom document folders, run grounded dual-representation VLM queries, and review research papers.
               </p>
@@ -178,7 +167,7 @@ export default function LoginView({ onNavigate }) {
             </form>
 
             <div className="auth-footer-links">
-              <span>New to DocuMind?</span>
+              <span>New to DuoDoc?</span>
               <button
                 type="button"
                 className="auth-switch-link"

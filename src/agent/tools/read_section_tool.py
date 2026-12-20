@@ -40,6 +40,16 @@ class ReadSectionTool(BaseDocumentTool):
                     "type": "integer",
                     "description": "Optional page number (1-indexed) if known.",
                     "default": None
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Paragraph offset within the section for pagination (default 0).",
+                    "default": 0
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max body paragraphs to return per call (default 8).",
+                    "default": 8
                 }
             },
             "required": []
@@ -49,6 +59,8 @@ class ReadSectionTool(BaseDocumentTool):
         element_id = kwargs.get("element_id")
         section_title = kwargs.get("section_title")
         page_num = kwargs.get("page")
+        offset = max(0, int(kwargs.get("offset", 0) or 0))
+        limit = max(1, min(20, int(kwargs.get("limit", 8) or 8)))
 
         if not element_id and not section_title:
             return ToolResult(
@@ -120,17 +132,22 @@ class ReadSectionTool(BaseDocumentTool):
                 if len(section_nodes) >= 8:
                     break
 
+        body_nodes = section_nodes[1:]
+        paged_body = body_nodes[offset:offset + limit]
+
         min_x = min(el.bbox[0] for el in section_nodes)
         min_y = min(el.bbox[1] for el in section_nodes)
         max_x = max(el.bbox[2] for el in section_nodes)
         max_y = max(el.bbox[3] for el in section_nodes)
         composite_bbox = [round(min_x, 2), round(min_y, 2), round(max_x, 2), round(max_y, 2)]
 
-        content_parts = [f"### Section: **{target_heading.text.strip()}** (Page {target_page_idx + 1}, Block #{target_heading.id})\n"]
-        for el in section_nodes[1:]:
-            content_parts.append(f"- Block `#{el.id}`: {el.text.strip()}\n")
+        content_parts = [f"Section '{target_heading.text.strip()}' (p{target_page_idx + 1}, #{target_heading.id}):"]
+        for el in paged_body:
+            content_parts.append(f"- #{el.id}: {el.text.strip()}")
+        if offset + limit < len(body_nodes):
+            content_parts.append(f"[Showing {offset + 1}-{offset + len(paged_body)} of {len(body_nodes)}; pass offset={offset + limit} for more]")
 
-        full_text = f"**{target_heading.text.strip()}**\n\n" + "\n\n".join(el.text.strip() for el in section_nodes[1:])
+        full_text = f"**{target_heading.text.strip()}**\n\n" + "\n\n".join(el.text.strip() for el in paged_body)
 
         return ToolResult(
             success=True,

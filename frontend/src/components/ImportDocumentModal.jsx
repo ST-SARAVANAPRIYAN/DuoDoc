@@ -58,15 +58,23 @@ export default function ImportDocumentModal({ isOpen, onClose, folders = [], onU
   return (
     <div className="neo-modal-backdrop" onClick={onClose}>
       <div className="neo-modal-window neo-window" onClick={(e) => e.stopPropagation()}>
-        <div className="neo-window-header">
-          <div className="neo-window-dots">
-            <span className="dot-red" onClick={onClose} style={{ cursor: 'pointer' }} />
-            <span className="dot-yellow" />
-            <span className="dot-green" />
+        <div className="modal-header-clean flex items-center justify-between p-4 pb-3 border-b border-[var(--border-color)]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[var(--accent)]/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
+              <Upload size={15} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--heading)]">Import Document</h3>
+              <p className="text-[11px] text-[var(--text-dim)]">Upload DOCX or PDF for multimodal AI analysis</p>
+            </div>
           </div>
-          <span className="neo-window-title">import_document.sys</span>
-          <button className="neo-close-btn" onClick={onClose} aria-label="Close modal">
-            <X size={15} />
+          <button
+            type="button"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-dim)] hover:text-[var(--heading)] hover:bg-[var(--bg-soft)] transition-colors"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
+            <X size={16} />
           </button>
         </div>
 

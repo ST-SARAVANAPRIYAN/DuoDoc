@@ -778,13 +778,20 @@
                 case: function(ctx, val) { FORMATTERS.text_case(ctx, val); },
                 alignment: function(ctx, val) {
                     var oPara = ctx.paragraph || (ctx.range && ctx.range.GetParagraph ? ctx.range.GetParagraph(0) : null);
-                    if (oPara && oPara.SetJc) {
-                        var alignStr = String(val).toLowerCase();
-                        var jc = "left";
-                        if (alignStr === "center") jc = "center";
+                    if (oPara && val) {
+                        var alignStr = String(val).toLowerCase().trim();
+                        var jc = null;
+                        if (alignStr === "center" || alignStr === "centre") jc = "center";
                         else if (alignStr === "right") jc = "right";
+                        else if (alignStr === "left") jc = "left";
                         else if (alignStr === "justify" || alignStr === "both") jc = "both";
-                        try { oPara.SetJc(jc); } catch(e) {}
+                        if (jc) {
+                            if (oPara.SetJc) { try { oPara.SetJc(jc); } catch(e) {} }
+                            try {
+                                var pr = oPara.GetParaPr ? oPara.GetParaPr() : null;
+                                if (pr && pr.SetJc) pr.SetJc(jc);
+                            } catch(e) {}
+                        }
                     }
                 },
                 align: function(ctx, val) { FORMATTERS.alignment(ctx, val); },
@@ -1052,6 +1059,52 @@
                     var target = locateTarget(oDocument, p);
                     var newText = p.newText || p.value || p.text || "";
                     if (target && (target.range || target.paragraph)) {
+                        var oldJc = null;
+                        var oldIndLeft = null;
+                        var oldIndFirstLine = null;
+                        var isOldBold = false;
+                        var isOldItalic = false;
+                        var oldFontSize = null;
+                        var oldFontFamily = null;
+
+                        if (target.paragraph) {
+                            try {
+                                var oParaPr = target.paragraph.GetParaPr ? target.paragraph.GetParaPr() : null;
+                                if (oParaPr && oParaPr.GetJc) oldJc = oParaPr.GetJc();
+                                else if (target.paragraph.GetJc) oldJc = target.paragraph.GetJc();
+
+                                if (oParaPr && oParaPr.GetIndLeft) oldIndLeft = oParaPr.GetIndLeft();
+                                if (oParaPr && oParaPr.GetIndFirstLine) oldIndFirstLine = oParaPr.GetIndFirstLine();
+                            } catch(e) {}
+
+                            try {
+                                var elCount = target.paragraph.GetElementsCount ? target.paragraph.GetElementsCount() : 0;
+                                for (var ei = 0; ei < elCount; ei++) {
+                                    var el = target.paragraph.GetElement(ei);
+                                    if (el && el.GetText && el.GetText().trim()) {
+                                        if (el.GetBold) isOldBold = el.GetBold();
+                                        if (el.GetItalic) isOldItalic = el.GetItalic();
+                                        if (el.GetFontSize) oldFontSize = el.GetFontSize();
+                                        if (el.GetFontFamily) oldFontFamily = el.GetFontFamily();
+                                        break;
+                                    }
+                                }
+                            } catch(e) {}
+                        }
+
+                        var restoreFormatting = function(oPara, oRun) {
+                            if (!oPara) return;
+                            if (oldJc && oPara.SetJc) { try { oPara.SetJc(oldJc); } catch(e) {} }
+                            if (oldIndLeft !== null && oldIndLeft !== undefined && oPara.SetIndLeft) { try { oPara.SetIndLeft(oldIndLeft); } catch(e) {} }
+                            if (oldIndFirstLine !== null && oldIndFirstLine !== undefined && oPara.SetIndFirstLine) { try { oPara.SetIndFirstLine(oldIndFirstLine); } catch(e) {} }
+                            if (oRun) {
+                                if (isOldBold && oRun.SetBold) { try { oRun.SetBold(true); } catch(e) {} }
+                                if (isOldItalic && oRun.SetItalic) { try { oRun.SetItalic(true); } catch(e) {} }
+                                if (oldFontSize && oRun.SetFontSize) { try { oRun.SetFontSize(oldFontSize); } catch(e) {} }
+                                if (oldFontFamily && oRun.SetFontFamily) { try { oRun.SetFontFamily(oldFontFamily); } catch(e) {} }
+                            }
+                        };
+
                         // Sub-string replacement inside paragraph if targetText was found
                         if (target.paragraph && p.targetText) {
                             var curText = target.paragraph.GetText();
@@ -1062,26 +1115,34 @@
                                     var after = curText.substring(idx + p.targetText.length);
                                     var replaced = before + newText + after;
                                     target.paragraph.RemoveAllElements();
-                                    target.paragraph.AddText(replaced);
+                                    var oRun = target.paragraph.AddText(replaced);
+                                    restoreFormatting(target.paragraph, oRun);
                                     return { success: true, action: action, targetIndex: target.index, replaced: true };
                                 }
                             }
                         }
-                        // Colon label key-value preservation (e.g. "NAME : SARAVANA" -> "NAME : sardheesh m")
+                        // Colon label key-value & tab preservation (e.g. "\tNAME\t : SARAVANA" -> "\tNAME\t : sardheesh m")
                         if (target.paragraph) {
                             var pText = target.paragraph.GetText() || "";
                             if (pText.indexOf(":") !== -1) {
-                                var prefix = pText.split(":")[0].trim();
+                                var parts = pText.split(":");
+                                var prefix = parts[0]; // Retain exact leading tabs and spacing
+                                var prefixClean = prefix.trim();
                                 var cleanNewText = String(newText).trim();
-                                if (!cleanNewText.toLowerCase().startsWith(prefix.toLowerCase())) {
-                                    cleanNewText = prefix + " : " + cleanNewText;
+                                var afterPrefix = cleanNewText;
+                                if (prefixClean && cleanNewText.toLowerCase().indexOf(prefixClean.toLowerCase()) === 0) {
+                                    var escPrefix = prefixClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                                    afterPrefix = cleanNewText.replace(new RegExp("^" + escPrefix + "\\s*:\\s*", "i"), "");
                                 }
+                                var finalText = prefix + ": " + afterPrefix;
                                 target.paragraph.RemoveAllElements();
-                                target.paragraph.AddText(cleanNewText);
+                                var oRun = target.paragraph.AddText(finalText);
+                                restoreFormatting(target.paragraph, oRun);
                                 return { success: true, action: action, targetIndex: target.index, replaced: true };
                             } else {
                                 target.paragraph.RemoveAllElements();
-                                target.paragraph.AddText(String(newText));
+                                var oRun = target.paragraph.AddText(String(newText));
+                                restoreFormatting(target.paragraph, oRun);
                                 return { success: true, action: action, targetIndex: target.index, replaced: true };
                             }
                         }
@@ -1124,8 +1185,38 @@
                         elementsToInsert.push(oPara);
                     }
                     if (elementsToInsert.length > 0) {
-                        oDocument.InsertContent(elementsToInsert);
-                        return { success: true, action: action, count: elementsToInsert.length };
+                        // Check if document is blank / empty canvas
+                        try {
+                            var elCount = oDocument.GetElementsCount();
+                            if (elCount <= 1) {
+                                var p0 = elCount === 1 ? oDocument.GetElement(0) : null;
+                                var p0Text = p0 && p0.GetText ? p0.GetText().trim() : "";
+                                if (!p0Text || p0Text.indexOf("Start typing") !== -1 || p0Text.indexOf("Untitled Document") !== -1) {
+                                    if (p0 && p0.Delete) {
+                                        try { p0.Delete(); } catch(e) {}
+                                    }
+                                    oDocument.InsertContent(elementsToInsert);
+                                    return { success: true, action: action, count: elementsToInsert.length, blankCanvas: true };
+                                }
+                            }
+                        } catch(e) {}
+
+                        var target = locateTarget(oDocument, p);
+                        if (target && target.paragraph && typeof target.paragraph.InsertParagraph === "function") {
+                            var prevP = target.paragraph;
+                            for (var ei = 0; ei < elementsToInsert.length; ei++) {
+                                try {
+                                    var nextP = prevP.InsertParagraph(elementsToInsert[ei], "after", true);
+                                    if (nextP) prevP = nextP;
+                                } catch(e) {
+                                    oDocument.InsertContent([elementsToInsert[ei]]);
+                                }
+                            }
+                            return { success: true, action: action, count: elementsToInsert.length, targeted: true };
+                        } else {
+                            oDocument.InsertContent(elementsToInsert);
+                            return { success: true, action: action, count: elementsToInsert.length, targeted: false };
+                        }
                     }
                     return { success: false, error: "Empty paragraphs to insert" };
                 }

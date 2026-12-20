@@ -276,7 +276,7 @@ def init_db():
 
     # 2. Seed Default Accounts (Only 2 Roles: user and admin)
     demo_users = [
-        {"username": "saravana", "email": "saravana@mkce.ac.in", "role": "user", "name": "Saravana Priyan S T", "pwd": "password123"},
+        {"username": "user", "email": "user@documind.local", "role": "user", "name": "User", "pwd": "password123"},
         {"username": "admin", "email": "admin@mkce.ac.in", "role": "admin", "name": "System Administrator", "pwd": "admin123"},
     ]
 
@@ -301,7 +301,7 @@ def init_db():
     users_col.delete_many({"username": "educator"})
 
     # 3. Seed Primary Project Paper into Library if empty (no mock documents)
-    default_user = users_col.find_one({"username": "saravana"})
+    default_user = users_col.find_one({"username": "user"}) or users_col.find_one({"username": "saravana"})
     _seed_initial_project_document(db, default_user)
 
 

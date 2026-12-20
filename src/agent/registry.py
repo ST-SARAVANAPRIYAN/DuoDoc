@@ -90,12 +90,14 @@ def get_default_tool_registry() -> DocumentToolRegistry:
         from agent.tools.read_section_tool import ReadSectionTool
         from agent.tools.visual_inspector_tool import InspectVisualRegionTool
         from agent.tools.table_inspector_tool import InspectTableTool
+        from agent.tools.grounding_trace_tool import ShowGroundingTracesTool
 
         _GLOBAL_REGISTRY.register(GetDocumentOutlineTool())
         _GLOBAL_REGISTRY.register(SearchDocumentTool())
         _GLOBAL_REGISTRY.register(ReadSectionTool())
         _GLOBAL_REGISTRY.register(InspectVisualRegionTool())
         _GLOBAL_REGISTRY.register(InspectTableTool())
+        _GLOBAL_REGISTRY.register(ShowGroundingTracesTool())
 
     return _GLOBAL_REGISTRY
 

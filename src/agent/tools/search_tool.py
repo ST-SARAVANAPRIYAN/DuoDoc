@@ -19,9 +19,9 @@ class SearchDocumentTool(BaseDocumentTool):
     @property
     def description(self) -> str:
         return (
-            "Searches for terms, keywords, or semantic concepts across all pages of the document. "
-            "Returns the top matching text snippets, element IDs, page numbers, and bounding boxes. "
-            "Use this tool to find specific references, names, numbers, or section titles."
+            "Searches across all document pages using multi-keyword + stem matching. "
+            "Pass 2 to 4 relevant keywords (e.g. 'feature importance recommendation') rather than a single word. "
+            "Returns top matching snippets, element IDs, page numbers, and bounding boxes."
         )
 
     @property
@@ -31,7 +31,7 @@ class SearchDocumentTool(BaseDocumentTool):
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Keywords or phrase to search for (e.g. 'conclusion', 'turnover rate', 'figure 1')."
+                    "description": "2-4 relevant keywords or phrase to search for (e.g. 'feature importance figure 5', 'conclusion accuracy')."
                 },
                 "page": {
                     "type": "integer",
@@ -60,9 +60,14 @@ class SearchDocumentTool(BaseDocumentTool):
             )
 
         q_lower = query.lower()
-        terms = [t for t in re.findall(r"\w+", q_lower) if len(t) > 2]
-        if not terms:
-            terms = [q_lower]
+        stopwords = {
+            "the", "and", "for", "with", "that", "this", "from", "into", "what", "how",
+            "why", "who", "when", "where", "which", "explain", "describe", "tell", "show",
+            "give", "about", "please", "can", "you", "are", "was", "were", "have", "has",
+            "had", "does", "did", "not", "but", "all", "any", "me", "my", "our", "your"
+        }
+        raw_terms = [t for t in re.findall(r"\w+", q_lower) if len(t) > 2]
+        terms = [t for t in raw_terms if t not in stopwords] or raw_terms or [q_lower]
 
         scored_matches: List[Dict[str, Any]] = []
 
@@ -83,12 +88,22 @@ class SearchDocumentTool(BaseDocumentTool):
                 if q_lower in t_lower:
                     score += 15.0
 
-                # Term overlap
+                # Term overlap + lightweight prefix/stem matching (5+ chars)
+                matched_distinct = 0
                 for term in terms:
                     if re.search(r"\b" + re.escape(term) + r"\b", t_lower):
                         score += 5.0
+                        matched_distinct += 1
                     elif term in t_lower:
+                        score += 2.5
+                        matched_distinct += 1
+                    elif len(term) >= 5 and term[:5] in t_lower:
                         score += 2.0
+                        matched_distinct += 1
+
+                # Multi-term coverage bonus so elements matching more distinct keywords win
+                if len(terms) > 1 and matched_distinct > 0:
+                    score += (matched_distinct / len(terms)) * 12.0
 
                 # Heading / structure weighting
                 if el.type == "heading" and score > 0:
@@ -115,12 +130,11 @@ class SearchDocumentTool(BaseDocumentTool):
                 metadata={"query": query, "matches_count": 0}
             )
 
-        markdown_lines = [f"### Search Results for: '{query}'\n"]
+        markdown_lines = [f"Search '{query}' ({len(top_matches)} hits):"]
         for idx, m in enumerate(top_matches, start=1):
-            snippet = m["text"][:160] + ("..." if len(m["text"]) > 160 else "")
+            snippet = m["text"][:150] + ("..." if len(m["text"]) > 150 else "")
             markdown_lines.append(
-                f"{idx}. **Page {m['page']}** (ID: `{m['element_id']}`, Type: `{m['type']}`, Score: {m['score']:.1f}):\n"
-                f"   > \"{snippet}\"\n"
+                f"{idx}. [Page {m['page']} | #{m['element_id']} | {m['type']} | {m['score']:.0f}] {snippet}"
             )
 
         return ToolResult(

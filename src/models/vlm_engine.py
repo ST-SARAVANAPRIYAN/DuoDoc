@@ -199,7 +199,13 @@ class DualLayerVLMSystem:
 
         # 3. Resilient Structural Repair
         repaired = raw_slice.strip()
-        repaired = re.sub(r",\s*$", "", repaired)
+        # Clean trailing uncompleted key or key-value (e.g. '"target_id":' or '"target_id"' or trailing ':')
+        repaired = re.sub(r'["\']?[a-zA-Z0-9_]+["\']?\s*:\s*$', '', repaired).strip()
+        repaired = re.sub(r':\s*$', '', repaired).strip()
+        repaired = re.sub(r',\s*$', '', repaired).strip()
+        # If an empty unclosed object '{' is left at the end of a list, remove it
+        repaired = re.sub(r'{\s*$', '', repaired).strip()
+        repaired = re.sub(r',\s*$', '', repaired).strip()
 
         # Balance strings & brackets
         stack = []
@@ -872,19 +878,65 @@ class QwopusVLMClient:
     Provides Claude Opus-distilled chain-of-thought reasoning (<think> tags)
     and multimodal grounded understanding over cropped document regions and flowcharts.
     """
-    def __init__(self, endpoint: str = "http://127.0.0.1:8085/v1/chat/completions"):
-        self.endpoint = endpoint
+    def __init__(self, endpoint: Optional[str] = None):
+        self.endpoint = endpoint or os.getenv("LLM_ENDPOINT", "http://127.0.0.1:8080/v1/chat/completions")
+
+    def _candidate_endpoints(self) -> List[str]:
+        if os.getenv("LLM_ENDPOINT"):
+            return [os.getenv("LLM_ENDPOINT")]
+        candidates = [
+            "http://127.0.0.1:8080/v1/chat/completions",
+            "http://127.0.0.1:8085/v1/chat/completions",
+        ]
+        if self.endpoint in candidates:
+            return [self.endpoint] + [c for c in candidates if c != self.endpoint]
+        return [self.endpoint] + candidates
 
     def is_available(self) -> bool:
-        """Checks if llama-server is currently active on port 8085."""
-        try:
-            import urllib.request
-            health_url = self.endpoint.replace("/chat/completions", "/models")
-            req = urllib.request.Request(health_url, headers={"User-Agent": "QwopusClient"})
-            with urllib.request.urlopen(req, timeout=1.2) as resp:
-                return resp.status == 200
-        except Exception:
-            return False
+        """Checks if Strata AI server (strata-inkling / strata-qwen4) is active on port 8080 or 8085."""
+        import urllib.request
+        for ep in self._candidate_endpoints():
+            try:
+                health_url = ep.replace("/v1/chat/completions", "/health")
+                req = urllib.request.Request(health_url, headers={"User-Agent": "StrataClient"})
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    if resp.status == 200:
+                        self.endpoint = ep
+                        return True
+            except Exception:
+                continue
+        return False
+
+    def _get_server_caps(self) -> Tuple[str, bool]:
+        """Queries /health for the active model ID and whether vision (images) is enabled."""
+        import urllib.request
+        for ep in self._candidate_endpoints():
+            try:
+                health_url = ep.replace("/v1/chat/completions", "/health")
+                req = urllib.request.Request(health_url, headers={"User-Agent": "StrataClient"})
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    if resp.status == 200:
+                        self.endpoint = ep
+                        data = json.loads(resp.read().decode("utf-8"))
+                        return str(data.get("model") or "inkling-2-mini-sq-10"), bool(data.get("images", True))
+            except Exception:
+                continue
+        return "inkling-2-mini-sq-10", True
+
+    def _build_user_content(self, user_text: str, image: Any, supports_images: bool, quality: int = 85):
+        """Builds OpenAI-compatible user message content, attaching image_url only when supported."""
+        if supports_images and image is not None:
+            import base64
+            from io import BytesIO
+            norm_img = self._normalize_pil_image(image)
+            buffered = BytesIO()
+            norm_img.save(buffered, format="JPEG", quality=quality)
+            img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+            return [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                {"type": "text", "text": user_text}
+            ]
+        return user_text
 
     @staticmethod
     def _normalize_pil_image(image: Any) -> Image.Image:
@@ -946,14 +998,11 @@ class QwopusVLMClient:
             f"User Question: \"{question}\""
         )
 
-        # Safely normalize image to RGB PIL Image
-        image = self._normalize_pil_image(image)
-        buffered = BytesIO()
-        image.save(buffered, format="JPEG", quality=90)
-        img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+        model_id, supports_images = self._get_server_caps()
+        user_msg_content = self._build_user_content(user_content, image, supports_images, quality=90)
 
         payload = {
-            "model": "qwopus",
+            "model": model_id,
             "messages": [
                 {
                     "role": "system",
@@ -961,16 +1010,7 @@ class QwopusVLMClient:
                 },
                 {
                     "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}
-                        },
-                        {
-                            "type": "text",
-                            "text": user_content
-                        }
-                    ]
+                    "content": user_msg_content
                 }
             ],
             "temperature": 0.2,
@@ -978,7 +1018,7 @@ class QwopusVLMClient:
             "repeat_penalty": 1.15,
             "frequency_penalty": 0.2,
             "presence_penalty": 0.2,
-            "stop": ["<|im_end|>", "<|endoftext|>", "</s>", "User:", "User Question:"]
+            "stop": ["<|im_end|>", "<|endoftext|>", "</s>", "User Question:"]
         }
 
         req = urllib.request.Request(
@@ -1138,14 +1178,11 @@ class QwopusVLMClient:
             f"User Question: \"{question}\""
         )
 
-        # Safely normalize image to RGB PIL Image
-        image = self._normalize_pil_image(image)
-        buffered = BytesIO()
-        image.save(buffered, format="JPEG", quality=90)
-        img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+        model_id, supports_images = self._get_server_caps()
+        user_msg_content = self._build_user_content(user_content, image, supports_images, quality=90)
 
         payload = {
-            "model": "qwopus",
+            "model": model_id,
             "messages": [
                 {
                     "role": "system",
@@ -1153,16 +1190,7 @@ class QwopusVLMClient:
                 },
                 {
                     "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}
-                        },
-                        {
-                            "type": "text",
-                            "text": user_content
-                        }
-                    ]
+                    "content": user_msg_content
                 }
             ],
             "temperature": 0.2,
@@ -1170,7 +1198,7 @@ class QwopusVLMClient:
             "repeat_penalty": 1.15,
             "frequency_penalty": 0.2,
             "presence_penalty": 0.2,
-            "stop": ["<|im_end|>", "<|endoftext|>", "</s>", "User:", "User Question:"],
+            "stop": ["<|im_end|>", "<|endoftext|>", "</s>", "User Question:"],
             "stream": True
         }
 
@@ -1320,8 +1348,8 @@ class QwopusVLMClient:
         """
         if not self.is_available():
             raise RuntimeError(
-                "Qwopus 3.5 9B server is not active on port 8085. "
-                "Please start it with: ./scripts/start_qwopus_server.sh"
+                "Strata AI server is not active on port 8080/8085. "
+                "Please start it with: strata-inkling --vision on --no-api-key (or strata-qwen4 --no-api-key)"
             )
 
         import base64
@@ -1360,22 +1388,11 @@ class QwopusVLMClient:
             f"User Instruction: \"{instruction}\""
         )
 
-        if image is not None:
-            image = self._normalize_pil_image(image)
-            buffered = BytesIO()
-            image.save(buffered, format="JPEG", quality=85)
-            img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
-            user_msg_content = [
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-                {"type": "text", "text": user_content}
-            ]
-        else:
-            user_msg_content = [
-                {"type": "text", "text": user_content}
-            ]
+        model_id, supports_images = self._get_server_caps()
+        user_msg_content = self._build_user_content(user_content, image, supports_images, quality=85)
 
         payload = {
-            "model": "qwopus",
+            "model": model_id,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {
@@ -1497,6 +1514,23 @@ class QwopusVLMClient:
                             "raw_response": output_text
                         }
 
+                from formatting import extract_intent_directives
+                det_plan = extract_intent_directives(instruction, elements)
+                if det_plan and (det_plan.get("target_id") or det_plan.get("target_text") or det_plan.get("operation")):
+                    return {
+                        "target_id": det_plan.get("target_id"),
+                        "target_ids": det_plan.get("target_ids") or ([det_plan.get("target_id")] if det_plan.get("target_id") else None),
+                        "target_text": det_plan.get("target_text"),
+                        "target_index": det_plan.get("target_index"),
+                        "operation": det_plan.get("operation", "SET_STYLE"),
+                        "property": det_plan.get("property", "text"),
+                        "value": det_plan.get("value"),
+                        "updates": det_plan.get("updates", {}),
+                        "confidence": 0.85,
+                        "reasoning": f"Extracted via deterministic AST grounding for: '{instruction}'",
+                        "raw_response": output_text
+                    }
+
                 raise RuntimeError(f"Qwopus 3.5 9B did not return a valid target_id or JSON payload. Output: {output_text[:200]}")
         except Exception as e:
             raise RuntimeError(f"Qwopus 3.5 9B inference failed: {e}") from e
@@ -1514,8 +1548,8 @@ class QwopusVLMClient:
         """
         if not self.is_available():
             raise RuntimeError(
-                "Qwopus 3.5 9B server is not active on port 8085. "
-                "Please start it with: ./scripts/start_qwopus_server.sh"
+                "Strata AI server is not active on port 8080/8085. "
+                "Please start it with: strata-inkling --vision on --no-api-key (or strata-qwen4 --no-api-key)"
             )
 
         import base64
@@ -1556,22 +1590,11 @@ class QwopusVLMClient:
         if target_id:
             user_content += f"\nActive User Selection / Context Target ID: {target_id}"
 
-        if image is not None:
-            image = self._normalize_pil_image(image)
-            buffered = BytesIO()
-            image.save(buffered, format="JPEG", quality=85)
-            img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
-            user_msg_content = [
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-                {"type": "text", "text": user_content}
-            ]
-        else:
-            user_msg_content = [
-                {"type": "text", "text": user_content}
-            ]
+        model_id, supports_images = self._get_server_caps()
+        user_msg_content = self._build_user_content(user_content, image, supports_images, quality=85)
 
         payload = {
-            "model": "qwopus",
+            "model": model_id,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {
@@ -1651,8 +1674,20 @@ class QwopusVLMClient:
             else:
                 parsed = {}
 
-        if not parsed:
-            raise RuntimeError(f"Qwopus 3.5 9B did not return a valid JSON action plan. Raw output: {full_output[:200]}")
+        if not parsed or (not parsed.get("target_id") and not parsed.get("tasks") and not parsed.get("operation")):
+            from formatting import extract_intent_directives
+            det_plan = extract_intent_directives(instruction, elements)
+            if det_plan and (det_plan.get("target_id") or det_plan.get("target_text") or det_plan.get("operation")):
+                parsed = {
+                    "target_id": det_plan.get("target_id"),
+                    "target_text": det_plan.get("target_text"),
+                    "operation": det_plan.get("operation", "SET_STYLE"),
+                    "updates": det_plan.get("updates", {}),
+                    "confidence": 0.85,
+                    "reasoning": f"Extracted via deterministic AST grounding for: '{instruction}'"
+                }
+            else:
+                raise RuntimeError(f"Qwopus 3.5 9B did not return a valid JSON action plan. Raw output: {full_output[:200]}")
 
         import re
         # Multi-task plan support
@@ -1736,6 +1771,58 @@ class QwopusVLMClient:
             "raw_response": full_output
         }
         yield {"type": "plan", "plan": final_plan}
+
+    def prefill_context(self, elements: List[DocumentElement]) -> bool:
+        """
+        Warms up Strata's KV prefix cache with the document's QA system prompt and
+        structural AST elements so subsequent Understanding View queries start faster.
+        """
+        if not elements or not self.is_available():
+            return False
+
+        import urllib.request
+        structural_context = DualLayerVLMSystem.format_structural_elements(elements)
+        system_prompt = (
+            "You are a strictly grounded Multimodal Document Intelligence Engine (Stage 5A: Extractive QA).\n"
+            "Examine the visual image and the retrieved structural AST elements from the user's uploaded document.\n\n"
+            "MANDATORY GROUNDING & ABSTENTION CONSTRAINTS:\n"
+            "1. Your answers MUST be derived exclusively from the provided document content (visual images, tables, diagrams, and structural AST text).\n"
+            "2. DO NOT act as a general-purpose programming assistant, creative writer, or general chatbot.\n"
+            "3. If the user asks for generic tasks, coding scripts, or topics completely unrelated to or unmentioned in the document (such as generic Python programs, unrelated algorithms, or standalone trivia):\n"
+            "   You MUST decline politely and state:\n"
+            "   \"This request is outside the scope of the provided document. As a document intelligence system, I can only answer questions and provide analysis directly grounded in this document's content, figures, and data.\"\n"
+            "4. Never hallucinate facts, algorithms, or code that are not substantiated by the document.\n"
+            "5. Provide a thorough, direct, well-structured answer in formatted Markdown (using bullet points and bold headers).\n"
+            "6. Do NOT output internal chain-of-thought, scratchpads, analysis steps, self-correction, or meta-commentary.\n"
+            "7. Start your answer directly with the requested information. At the very end of your response, specify the primary grounded AST element ID on its own line:\n"
+            "Grounded: [element_id]"
+        )
+        prefix_content = (
+            f"--- RETRIEVED STRUCTURAL AST ELEMENTS ---\n"
+            f"{structural_context}\n"
+            f"-----------------------------------------\n"
+        )
+        model_id, _ = self._get_server_caps()
+        payload = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prefix_content}
+            ],
+            "temperature": 0.0,
+            "max_tokens": 1,
+            "stream": False
+        }
+        try:
+            req = urllib.request.Request(
+                self.endpoint,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=30.0) as resp:
+                return resp.status == 200
+        except Exception:
+            return False
 
 
 

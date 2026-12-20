@@ -5,10 +5,10 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState({
-    username: 'saravana',
-    name: 'Saravana Priyan S T',
+    username: 'user',
+    name: 'User',
     role: 'user',
-    email: 'saravana@mkce.ac.in'
+    email: 'user@duodoc.local'
   });
   const [token, setToken] = useState(localStorage.getItem('documind_token'));
   const [isLoading, setIsLoading] = useState(true);
@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
       username: 'guest',
       name: 'Guest User',
       role: 'user',
-      email: 'guest@documind.local'
+      email: 'guest@duodoc.local'
     });
   };
 

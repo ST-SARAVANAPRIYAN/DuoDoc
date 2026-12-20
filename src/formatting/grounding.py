@@ -30,8 +30,13 @@ class GroundingTargetHandler(BaseFormatDirective):
             if elements:
                 title_candidates = [
                     el for el in elements
-                    if el.page == 0 and el.bbox[1] < 125 and (el.type == "heading" or getattr(el.style, "font_size", 0) >= 16)
+                    if el.page == 0 and (el.bbox[1] < 240 or getattr(el.style, "font_size", 0) >= 16) and el.type == "heading"
                 ]
+                if not title_candidates:
+                    # Fallback to the first heading element on Page 0
+                    p0_headings = [el for el in elements if el.page == 0 and el.type == "heading"]
+                    if p0_headings:
+                        title_candidates = [p0_headings[0]]
                 if title_candidates:
                     collected_target_ids.extend([el.id for el in title_candidates])
 

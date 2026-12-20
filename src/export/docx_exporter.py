@@ -149,11 +149,15 @@ class DocxDocumentExporter:
         for page in doc.pages:
             for elem in page.elements:
                 style = elem.style
-                text = elem.text.strip()
+                text = elem.text.strip("\r\n")
                 if not text:
                     continue
 
-                align_enum = ALIGN_MAPPING.get(style.alignment.lower(), WD_ALIGN_PARAGRAPH.LEFT)
+                is_form_field = "\t" in text or (":" in text and any(k in text.lower() for k in ("name", "date", "dept", "department", "reg no", "reg. no", "reg", "topic", "roll", "subject", "code")))
+                if is_form_field:
+                    align_enum = WD_ALIGN_PARAGRAPH.LEFT
+                else:
+                    align_enum = ALIGN_MAPPING.get(style.alignment.lower(), WD_ALIGN_PARAGRAPH.LEFT)
                 spans = elem.metadata.get("spans") if elem.metadata else None
 
                 # Headings

@@ -39,17 +39,16 @@ export default function HomeView({ onNavigate, systemStatus }) {
       {/* Hero Section */}
       <section className="hero-section">
         <div className="hero-window neo-window">
-          {/* Terminal Window Header */}
-          <div className="neo-window-header">
-            <div className="neo-window-dots">
-              <span className="dot-red" />
-              <span className="dot-yellow" />
-              <span className="dot-green" />
+          {/* Hero Header */}
+          <div className="hero-clean-header flex items-center justify-between p-4 border-b border-[var(--border-color)]">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-semibold text-[var(--heading)]">DuoDoc Engine</span>
+              <span className="text-[11px] text-[var(--text-dim)]">v3.5</span>
             </div>
-            <span className="neo-window-title font-mono">system.kernel // init_vlm_v3.5</span>
             <div className="hero-header-badge">
               <span className="pulse-dot"></span>
-              <span className="font-mono text-[11px] font-bold">
+              <span className="text-[11px] font-semibold">
                 {isCuda ? 'CUDA 12.4 • RTX 4050 6GB' : 'CPU BASELINE MODE'}
               </span>
             </div>
@@ -167,18 +166,13 @@ export default function HomeView({ onNavigate, systemStatus }) {
         <div className="features-bento-grid">
           {/* Card 1: Dual-Layer VLM */}
           <article className="bento-card neo-window bento-span-2">
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">module.01 // dual_vlm</span>
+            <div className="bento-card-clean-top flex items-center justify-between p-3.5 border-b border-[var(--border-color)]">
+              <span className="text-xs font-semibold text-[var(--accent)]">DUAL-LAYER VLM</span>
               <span className="badge-tag">FOUNDATION</span>
             </div>
             <div className="bento-card-body">
               <div className="bento-card-icon">
-                <Cpu size={24} className="text-lime-400" />
+                <Cpu size={24} className="text-[var(--accent)]" />
               </div>
               <h3 className="bento-card-title">Dual-Representation Reasoning Architecture</h3>
               <p className="bento-card-text">
@@ -196,13 +190,9 @@ export default function HomeView({ onNavigate, systemStatus }) {
 
           {/* Card 2: Interactive Grounding */}
           <article className="bento-card neo-window">
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">module.02 // grounding</span>
+            <div className="bento-card-clean-top flex items-center justify-between p-3.5 border-b border-[var(--border-color)]">
+              <span className="text-xs font-semibold text-cyan-400">CANVAS GROUNDING</span>
+              <span className="badge-tag">INTERACTIVE</span>
             </div>
             <div className="bento-card-body">
               <div className="bento-card-icon">
@@ -222,17 +212,13 @@ export default function HomeView({ onNavigate, systemStatus }) {
 
           {/* Card 3: Safe Abstention Gate */}
           <article className="bento-card neo-window">
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">module.03 // safety_gate</span>
+            <div className="bento-card-clean-top flex items-center justify-between p-3.5 border-b border-[var(--border-color)]">
+              <span className="text-xs font-semibold text-rose-400">SAFETY GATE</span>
+              <span className="badge-tag">GUARDRAIL</span>
             </div>
             <div className="bento-card-body">
               <div className="bento-card-icon">
-                <Shield size={24} className="text-pink-400" />
+                <Shield size={24} className="text-rose-400" />
               </div>
               <h3 className="bento-card-title">Safe Abstention Engine</h3>
               <p className="bento-card-text">
@@ -248,18 +234,13 @@ export default function HomeView({ onNavigate, systemStatus }) {
 
           {/* Card 4: Full-Stack Library */}
           <article className="bento-card neo-window bento-span-2">
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">module.04 // mongodb_library</span>
+            <div className="bento-card-clean-top flex items-center justify-between p-3.5 border-b border-[var(--border-color)]">
+              <span className="text-xs font-semibold text-amber-400">MONGODB CATALOG</span>
               <span className="badge-tag">PERSISTENCE</span>
             </div>
             <div className="bento-card-body">
               <div className="bento-card-icon">
-                <Database size={24} className="text-yellow-400" />
+                <Database size={24} className="text-amber-400" />
               </div>
               <h3 className="bento-card-title">User Categories &amp; MongoDB Document Library</h3>
               <p className="bento-card-text">
@@ -276,17 +257,13 @@ export default function HomeView({ onNavigate, systemStatus }) {
 
           {/* Card 5: Native Manipulation */}
           <article className="bento-card neo-window">
-            <div className="neo-window-header">
-              <div className="neo-window-dots">
-                <span className="dot-red" />
-                <span className="dot-yellow" />
-                <span className="dot-green" />
-              </div>
-              <span className="neo-window-title font-mono">module.05 // docx_manip</span>
+            <div className="bento-card-clean-top flex items-center justify-between p-3.5 border-b border-[var(--border-color)]">
+              <span className="text-xs font-semibold text-orange-400">DOCUMENT STUDIO</span>
+              <span className="badge-tag">AUTONOMOUS</span>
             </div>
             <div className="bento-card-body">
               <div className="bento-card-icon">
-                <Sparkles size={24} className="text-purple-400" />
+                <Sparkles size={24} className="text-orange-400" />
               </div>
               <h3 className="bento-card-title">Grounded Word Manipulation</h3>
               <p className="bento-card-text">

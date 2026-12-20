@@ -219,3 +219,133 @@ def test_execute_conclusion_section_color_yellow(realistic_multipage_doc):
     assert h_elem.style.color == "#EAB308"
     assert p1_elem.style.color == "#EAB308"
     assert p2_elem.style.color == "#EAB308"
+
+
+def test_insert_content_under_target_heading(realistic_multipage_doc):
+    """Verifies that inserting content under a heading places it directly after the heading without concatenating."""
+    from agent.tools.manipulation.insert_content_tool import InsertContentTool
+    tool = InsertContentTool()
+    res = tool.execute(
+        realistic_multipage_doc,
+        text="1. First supplementary point.\n\n2. Second supplementary point.",
+        page_idx=3,
+        target_id="heading_3_5"
+    )
+    assert res.success is True
+    # Verify elements on Page 3
+    page3 = realistic_multipage_doc.pages[3]
+    h_idx = next(i for i, el in enumerate(page3.elements) if el.id == "heading_3_5")
+    # Elements directly after heading_3_5 must be the inserted paragraphs
+    assert page3.elements[h_idx].text == "CONCLUSION"
+    assert "First supplementary point" in page3.elements[h_idx + 1].text
+    assert "Second supplementary point" in page3.elements[h_idx + 2].text
+
+
+def test_replace_text_preserves_tabs_and_colons():
+    """Verifies that replacing a form field retains leading tabs and key-value colon prefix."""
+    from agent.tools.manipulation.replace_text_tool import ReplaceTextTool
+
+    p0 = DocumentPage(
+        page_id=0,
+        width=612.0,
+        height=792.0,
+        elements=[
+            DocumentElement(
+                id="heading_0_7",
+                type="heading",
+                page=0,
+                bbox=[72.0, 400.0, 300.0, 420.0],
+                text="\tDATE\t: 15/09/2026",
+                style=ElementStyle(font_size=12, bold=True, alignment="left")
+            )
+        ]
+    )
+    doc = UnifiedDocument(document_id="test_tabs_doc", pages=[p0])
+    tool = ReplaceTextTool()
+    res = tool.execute(doc, target_element_id="heading_0_7", new_text="01-11-2026")
+    assert res.success is True
+    found = doc.find_element("heading_0_7")
+    assert found is not None
+    assert found[1].text.startswith("\tDATE\t:")
+    assert "01-11-2026" in found[1].text
+
+
+def test_ensure_multi_clause_coverage():
+    """Verifies that compound instructions with multiple clauses (e.g. date, debold title, department) cover all actions."""
+    from agent.manipulation_agent import DocumentManipulationAgent
+    agent = DocumentManipulationAgent()
+
+    instruction = "change the date as 01-11-2026, debold the title, and change department to AI&DS"
+    initial_tasks = [
+        {"target_id": "heading_0_7", "operation": "REPLACE_TEXT", "newText": "01-11-2026", "property": "text"}
+    ]
+    p0 = DocumentPage(
+        page_id=0,
+        width=612.0,
+        height=792.0,
+        elements=[
+            DocumentElement(id="heading_0_0", type="heading", page=0, bbox=[72, 50, 500, 80], text="AGI1401 TITLE", style=ElementStyle(bold=True)),
+            DocumentElement(id="heading_0_5", type="heading", page=0, bbox=[72, 200, 300, 220], text="DEPARTMENT : AI&DS - B", style=ElementStyle(bold=True)),
+            DocumentElement(id="heading_0_7", type="heading", page=0, bbox=[72, 300, 300, 320], text="DATE : 15/09/2026", style=ElementStyle(bold=True)),
+        ]
+    )
+    doc = UnifiedDocument(document_id="multi_clause_doc", pages=[p0])
+    final_tasks = agent._ensure_multi_clause_coverage(instruction, initial_tasks, p0.elements, doc)
+    assert len(final_tasks) >= 3
+    targets = [t.get("target_id") for t in final_tasks]
+    assert "heading_0_7" in targets
+    # Either heading_0_0 or title target for debold
+    has_title_or_debold = any(t.get("property") == "bold" or t.get("target_id") == "heading_0_0" for t in final_tasks)
+    assert has_title_or_debold
+    # Department replacement target
+    has_dept = any(t.get("target_id") == "heading_0_5" or "department" in str(t).lower() for t in final_tasks)
+    assert has_dept
+
+
+def test_docx_exporter_form_fields_align_left():
+    """Verifies that key-value fields with colons or tabs default to left alignment during docx export."""
+    from export.docx_exporter import DocxDocumentExporter
+    import docx
+
+    p0 = DocumentPage(
+        page_id=0,
+        width=612.0,
+        height=792.0,
+        elements=[
+            DocumentElement(
+                id="heading_0_2",
+                type="heading",
+                page=0,
+                bbox=[72.0, 100.0, 300.0, 120.0],
+                text="NAME\t: SARAVANA PRIYAN S T",
+                style=ElementStyle(font_size=12, bold=True, alignment="center")  # Falsely marked center in AST
+            ),
+            DocumentElement(
+                id="heading_0_6",
+                type="heading",
+                page=0,
+                bbox=[72.0, 200.0, 300.0, 220.0],
+                text="DATE : 01-11-2026",
+                style=ElementStyle(font_size=12, bold=True, alignment="center")  # Falsely marked center in AST
+            ),
+            DocumentElement(
+                id="heading_0_0",
+                type="heading",
+                page=0,
+                bbox=[72.0, 40.0, 540.0, 80.0],
+                text="MAIN DOCUMENT TITLE",
+                style=ElementStyle(font_size=18, bold=True, alignment="center")
+            )
+        ]
+    )
+    doc = UnifiedDocument(document_id="export_align_test", pages=[p0])
+    stream = DocxDocumentExporter.export_to_stream(doc)
+    wdoc = docx.Document(stream)
+    # Paragraph 0: NAME form field should be LEFT despite style.alignment='center'
+    assert wdoc.paragraphs[0].alignment == docx.enum.text.WD_ALIGN_PARAGRAPH.LEFT
+    # Paragraph 1: DATE form field should be LEFT despite style.alignment='center'
+    assert wdoc.paragraphs[1].alignment == docx.enum.text.WD_ALIGN_PARAGRAPH.LEFT
+    # Paragraph 2: Real title should be CENTER
+    assert wdoc.paragraphs[2].alignment == docx.enum.text.WD_ALIGN_PARAGRAPH.CENTER
+
+

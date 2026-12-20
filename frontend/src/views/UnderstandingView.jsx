@@ -10,7 +10,7 @@ import {
 import ScrollableDocumentViewer from '../components/ScrollableDocumentViewer';
 import AgenticChatSidecar from '../components/AgenticChatSidecar';
 import ThemeToggle from '../components/ThemeToggle';
-import { uploadDocument, fetchDocument, runQA, streamQA } from '../api/client';
+import { uploadDocument, fetchDocument, runQA, streamQA, prefillDocument } from '../api/client';
 import { getDocuments, getChatHistory, saveChatMessage } from '../api/libraryApi';
 
 export default function UnderstandingView({ activeEngine, selectedDocument, onBackToLibrary }) {
@@ -22,6 +22,33 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [splitPercent, setSplitPercent] = useState(46);
+  const splitContainerRef = useRef(null);
+
+  const handleStartResize = (e) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const onMove = (moveEvt) => {
+      const rect = container.getBoundingClientRect();
+      if (!rect.width) return;
+      const pct = ((moveEvt.clientX - rect.left) / rect.width) * 100;
+      setSplitPercent(Math.min(68, Math.max(30, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Trigger early background KV cache prefill when a document is opened
+  useEffect(() => {
+    if (docSummary?.document_id) {
+      prefillDocument(docSummary.document_id);
+    }
+  }, [docSummary?.document_id]);
 
   const fileInputRef = useRef(null);
   const viewerRef = useRef(null);
@@ -220,48 +247,26 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
               const steps = [...(m.agentSteps || [])];
-
-              if (delta.includes('Strategy:') || delta.includes('formulating navigation plan')) {
-                const stratMatch = delta.match(/Strategy:\s*([^\n]+)/);
-                const stratText = stratMatch ? stratMatch[1].trim() : 'Analyzing semantic query intent and document structure...';
-                if (!steps.some((s) => s.type === 'plan')) {
-                  steps.unshift({
-                    id: `plan_${Date.now()}`,
-                    type: 'plan',
-                    title: 'Formulating Navigation Plan',
-                    content: stratText,
-                    status: 'completed',
-                  });
-                }
+              const lastIdx = steps.length - 1;
+              if (lastIdx >= 0 && steps[lastIdx].type === 'thinking' && steps[lastIdx].status === 'running') {
+                steps[lastIdx] = { ...steps[lastIdx], content: (steps[lastIdx].content || '') + delta };
+              } else {
+                steps.push({ id: `think_${Date.now()}_${steps.length}`, type: 'thinking', title: 'Thinking', content: delta, status: 'running' });
               }
 
-              if (delta.includes('Verification Guard:')) {
-                const guardText = delta.replace(/^[>\s\n*⚠️]+/, '').trim();
-                steps.push({
-                  id: `verify_${Date.now()}`,
-                  type: 'verification',
-                  title: 'Verification Guard & Re-routing',
-                  content: guardText,
-                  status: 'warning',
-                });
-              }
-
-              if (delta.includes('Evidence localized on') || delta.includes('Synthesizing verified multimodal answer')) {
-                if (!steps.some((s) => s.type === 'synthesis')) {
-                  steps.push({
-                    id: `synth_${Date.now()}`,
-                    type: 'synthesis',
-                    title: 'Multimodal Grounding & Evidence Fusion',
-                    content: 'Visual raster and structural AST elements synchronized for multimodal synthesis.',
-                    status: 'completed',
-                  });
-                }
+              const blocks = [...(m.blocks || [])];
+              const lastB = blocks.length - 1;
+              if (lastB >= 0 && blocks[lastB].type === 'thinking' && blocks[lastB].status === 'running') {
+                blocks[lastB] = { ...blocks[lastB], content: (blocks[lastB].content || '') + delta };
+              } else {
+                blocks.push({ id: `blk_think_${Date.now()}_${blocks.length}`, type: 'thinking', content: delta, status: 'running' });
               }
 
               return {
                 ...m,
                 status: 'thinking',
                 agentSteps: steps,
+                blocks,
                 thought: {
                   ...m.thought,
                   reasoning: (m.thought?.reasoning || '') + delta,
@@ -275,43 +280,42 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
-              const steps = [...(m.agentSteps || [])];
+              const steps = (m.agentSteps || []).map((s) =>
+                s.type === 'thinking' && s.status === 'running' ? { ...s, status: 'completed' } : s
+              );
+              const blocks = (m.blocks || []).map((b) =>
+                b.type === 'thinking' && b.status === 'running' ? { ...b, status: 'completed' } : b
+              );
 
               if (stepEvt.type === 'tool_call') {
-                steps.push({
+                const newStep = {
                   id: `tool_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
                   type: 'tool',
                   tool: stepEvt.tool,
                   args: stepEvt.args || {},
                   status: 'running',
-                  title: `Execute Cognitive Tool: ${stepEvt.tool}`,
-                });
+                };
+                steps.push(newStep);
+                blocks.push({ ...newStep, id: `blk_${newStep.id}` });
               } else if (stepEvt.type === 'tool_result') {
-                const lastToolIdx = [...steps].reverse().findIndex((s) => s.type === 'tool' && s.status === 'running');
-                if (lastToolIdx !== -1) {
-                  const actualIdx = steps.length - 1 - lastToolIdx;
-                  steps[actualIdx] = {
-                    ...steps[actualIdx],
-                    status: 'completed',
-                    summary: stepEvt.summary,
-                    output: stepEvt.output,
-                  };
-                } else {
-                  steps.push({
-                    id: `res_${Date.now()}`,
-                    type: 'tool',
-                    tool: stepEvt.tool,
-                    status: 'completed',
-                    summary: stepEvt.summary,
-                    output: stepEvt.output,
-                    title: `Executed: ${stepEvt.tool}`,
-                  });
-                }
+                const nextStatus = stepEvt.success === false ? 'failed' : 'completed';
+                const updateToolList = (arr) => {
+                  const idx = [...arr].reverse().findIndex((s) => s.type === 'tool' && s.status === 'running');
+                  if (idx !== -1) {
+                    const actual = arr.length - 1 - idx;
+                    arr[actual] = { ...arr[actual], status: nextStatus, summary: stepEvt.summary, output: stepEvt.output };
+                  } else {
+                    arr.push({ id: `res_${Date.now()}`, type: 'tool', tool: stepEvt.tool, status: nextStatus, summary: stepEvt.summary, output: stepEvt.output });
+                  }
+                };
+                updateToolList(steps);
+                updateToolList(blocks);
               }
 
               return {
                 ...m,
                 agentSteps: steps,
+                blocks,
               };
             })
           );
@@ -323,19 +327,32 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
             activeTimerRef.current = null;
           }
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId
-                ? {
-                    ...m,
-                    status: 'answering',
-                    thought: {
-                      ...m.thought,
-                      isThinking: false,
-                    },
-                    text: (m.text || '') + delta,
-                  }
-                : m
-            )
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              const blocks = (m.blocks || []).map((b) =>
+                b.status === 'running' ? { ...b, status: 'completed' } : b
+              );
+              const lastB = blocks.length - 1;
+              if (lastB >= 0 && blocks[lastB].type === 'text') {
+                blocks[lastB] = { ...blocks[lastB], content: (blocks[lastB].content || '') + delta };
+              } else {
+                blocks.push({ id: `blk_text_${Date.now()}_${blocks.length}`, type: 'text', content: delta });
+              }
+
+              return {
+                ...m,
+                status: 'answering',
+                agentSteps: (m.agentSteps || []).map((s) =>
+                  s.status === 'running' ? { ...s, status: 'completed' } : s
+                ),
+                blocks,
+                thought: {
+                  ...m.thought,
+                  isThinking: false,
+                },
+                text: (m.text || '') + delta,
+              };
+            })
           );
         },
         onDone: (result) => {
@@ -347,30 +364,42 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
                 pageIdx: result.page_idx ?? targetPageIdx,
                 bbox: result.grounded_bbox,
                 label: result.citation_label || `Page ${(result.page_idx ?? targetPageIdx) + 1}`,
+                traces: result.grounding_traces || result.interpretability?.traces || [],
               }
             : null;
 
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId
-                ? {
-                    ...m,
-                    status: 'completed',
-                    text: result.answer || m.text,
-                    evidenceText: result.evidence_text,
-                    citation: citationObj,
-                    thought: {
-                      ...m.thought,
-                      isThinking: false,
-                      reasoning: result.reasoning || m.thought?.reasoning,
-                    },
-                    confidence: result.confidence,
-                    latency: result.latency_ms,
-                    engine: result.engine,
-                    interpretability: result.interpretability,
-                  }
-                : m
-            )
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              const blocks = (m.blocks || []).map((b) =>
+                b.status === 'running' ? { ...b, status: 'completed' } : b
+              );
+              const finalText = result.answer || m.text || '';
+              const lastTextIdx = [...blocks].reverse().findIndex((b) => b.type === 'text');
+              if (lastTextIdx !== -1 && finalText) {
+                blocks[blocks.length - 1 - lastTextIdx] = { ...blocks[blocks.length - 1 - lastTextIdx], content: finalText };
+              } else if (finalText) {
+                blocks.push({ id: `blk_text_done_${Date.now()}`, type: 'text', content: finalText });
+              }
+
+              return {
+                ...m,
+                status: 'completed',
+                text: finalText,
+                blocks,
+                evidenceText: result.evidence_text,
+                citation: citationObj,
+                thought: {
+                  ...m.thought,
+                  isThinking: false,
+                  reasoning: result.reasoning || m.thought?.reasoning,
+                },
+                confidence: result.confidence,
+                latency: result.latency_ms,
+                engine: result.engine,
+                interpretability: result.interpretability,
+              };
+            })
           );
 
           if (citationObj) {
@@ -497,16 +526,8 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
       />
 
       {/* Top Context & Status Bar */}
-      <div className="understanding-top-bar neo-window">
-        <div className="neo-window-header">
-          <div className="neo-window-dots">
-            <span className="dot-red" />
-            <span className="dot-yellow" />
-            <span className="dot-green" />
-          </div>
-          <span className="neo-window-title font-mono">workspace.qa // dual_vlm</span>
-        </div>
-        <div className="understanding-top-bar-body flex items-center justify-between p-3">
+      <div className="understanding-top-bar glass-panel">
+        <div className="understanding-top-bar-body flex items-center justify-between p-3.5">
           <div className="top-bar-left flex items-center gap-3">
             {onBackToLibrary && (
               <button
@@ -520,13 +541,20 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
               </button>
             )}
             <div>
-              <h2 className="workspace-heading font-mono text-base font-bold">
-                {docSummary?.filename || selectedDocument?.title || 'Document Understanding'}
-              </h2>
-              <div className="workspace-subheading font-mono text-xs opacity-75">
+              <div className="flex items-center gap-2">
+                <h2 className="workspace-heading font-sans text-sm font-bold text-[var(--heading)]">
+                  {docSummary?.filename || selectedDocument?.title || 'Document Understanding'}
+                </h2>
+                {selectedDocument && (
+                  <span className={`file-format-badge format-${selectedDocument.file_type || 'docx'}`}>
+                    {(selectedDocument.file_type || 'docx').toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div className="workspace-subheading font-sans text-xs text-[var(--text-dim)]">
                 {selectedDocument
-                  ? `Active Document (${selectedDocument.file_type?.toUpperCase()} \u2022 ${docSummary?.page_count || selectedDocument.page_count} pages) \u2022 Grounded dual-representation VLM analysis`
-                  : 'Dual-representation VLM analysis \u2022 Select any paragraph or passage on canvas to ground queries'}
+                  ? `${docSummary?.page_count || selectedDocument.page_count} pages • Dual-representation multimodal analysis`
+                  : 'Multimodal analysis • Select any passage on canvas to ground queries'}
               </div>
             </div>
           </div>
@@ -554,23 +582,10 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
         </div>
       )}
 
-      {/* Split Workspace Layout */}
-      <div className="agentic-split-layout">
-        {/* Left Pane: Scrollable Document Canvas with Interactive Text Layer */}
-        <div className="viewer-pane">
-          <ScrollableDocumentViewer
-            ref={viewerRef}
-            docSummary={docSummary}
-            selectedPassage={selectedPassage}
-            onSelectPassage={handleSelectPassage}
-            onClearPassage={handleClearPassage}
-            activeCitation={activeCitation}
-            onAskAboutPassage={handleAskAboutPassage}
-          />
-        </div>
-
-        {/* Right Pane: Agentic Chat Sidecar */}
-        <div className="sidecar-pane">
+      {/* Split Workspace Layout: Chat on Left, Document Rendering on Right */}
+      <div className="agentic-split-layout chat-left" ref={splitContainerRef}>
+        {/* Left Pane: Agentic Chat Sidecar */}
+        <div className="sidecar-pane" style={{ width: `${splitPercent}%`, flexBasis: `${splitPercent}%` }}>
           <AgenticChatSidecar
             composerRef={composerRef}
             messages={messages}
@@ -587,6 +602,26 @@ export default function UnderstandingView({ activeEngine, selectedDocument, onBa
             onClearMessages={() => setMessages([])}
             onUploadClick={() => fileInputRef.current?.click()}
             onOpenLibrary={onBackToLibrary}
+          />
+        </div>
+
+        {/* Draggable Split Handle */}
+        <div
+          className="split-resize-handle"
+          onMouseDown={handleStartResize}
+          title="Drag to resize chat and document panes"
+        />
+
+        {/* Right Pane: Scrollable Document Canvas with Interactive Text Layer */}
+        <div className="viewer-pane">
+          <ScrollableDocumentViewer
+            ref={viewerRef}
+            docSummary={docSummary}
+            selectedPassage={selectedPassage}
+            onSelectPassage={handleSelectPassage}
+            onClearPassage={handleClearPassage}
+            activeCitation={activeCitation}
+            onAskAboutPassage={handleAskAboutPassage}
           />
         </div>
       </div>

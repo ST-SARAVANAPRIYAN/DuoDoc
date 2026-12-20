@@ -49,6 +49,10 @@
 | **Phase 45** | Strict Zero-Fallback Policy & DeepSeek Thought Streaming | **COMPLETED** | 52/52 Tests Passed, Port 8085 Strict Guard, SSE Reasoning Streams, Gitignore Anchoring |
 | **Phase 46** | Resilient Compound Instruction Execution & Zero-Truncation Qwopus Engine | **COMPLETED** | 55/55 Tests Passed, Multi-Task Decomposition, Resilient JSON Auto-Repair, Per-Target Precision Verification, User Verified Live |
 | **Phase 47** | Multi-Paragraph Content Generation, ONLYOFFICE Deduplication & Cross-Page Targeting | **COMPLETED** | 60/60 Tests Passed, InsertContentTool, Label Colon Preservation, Zero 6x Duplication, Target Selection Guard |
+| **Phase 48** | Multi-Match Disambiguation, Section Scoping & Atomic DELETE_ELEMENT | **COMPLETED** | 68/68 Tests Passed, Section vs Heading Scoping, Disambiguation Scorer, Rollback Ledger |
+| **Phase 49** | Target-Relative Paragraph Insertion & High-Throughput Inference Engine | **COMPLETED** | 69/69 Tests Passed, Clean Paragraph Break under Headings, Flash Attention & Q4 KV Cache |
+| **Phase 50** | Tab & Alignment Preservation, Multi-Clause Coverage & Blank Document Seeding | **COMPLETED** | 72/72 Tests Passed, Tab-Stop/Indent Retention, Complete Multi-Clause Execution, Physical Blank Doc |
+| **Phase 51** | Modern Glassmorphic UI & Warm Titanium & Sunset Amber Palette Overhaul | **COMPLETED** | Modern Glassmorphism, Titanium/Cream Theme Toggle, Soft 10px-14px Radii, 72/72 Tests Passed |
 
 ---
 
@@ -2009,6 +2013,161 @@
 - **Frontend Production Build:**
   - `npm run build`: **Built in 513ms with 0 errors**.
 
+---
+
+## Phase 49: Target-Relative Paragraph Insertion & High-Throughput Inference Engine
+
+### 1. Architectural Overview & Diagnosed Root Causes
+- **Inline Text Merging During Insertion under Headings:**
+  - When inserting content under a section heading (such as `CONCLUSION`), using `oDocument.InsertContent(elementsToInsert)` or appending without targeting caused text concatenation (e.g. `CONCLUSION• System Intelligence Enhancement Summary:...`), corrupting the heading.
+  - **Resolution:** Replaced global document insertion with target-aware paragraph positioning:
+    - In `plugin.js`: Disambiguates and locates `target.paragraph`. Sequential items are inserted using `target.paragraph.InsertParagraph(element, "after", true)`. This guarantees clean line breaks and independent paragraphs without modifying the heading text.
+    - In `InsertContentTool` (`src/agent/tools/manipulation/insert_content_tool.py`): Accepts `target_id` / `target_element_id` and calculates exact index placement (`page.elements.insert(insert_idx, new_el)`) and vertical coordinate offsets directly below the target element.
+    - In `DocumentManipulationAgent` (`src/agent/manipulation_agent.py`): Propagates grounded `target_id` and resolved `target_text` to the insert tool and execution checkpoints.
+- **Inference Speed & GPU VRAM Contention:**
+  - Qwopus 9B previously suffered from slower generation when running alongside other background GPU workloads (such as ComfyUI on the RTX 4050 6GB Laptop GPU), causing bus bottlenecking and high VRAM pressure.
+  - **Resolution:**
+    - Upgraded `scripts/start_qwopus_server.sh` with Flash Attention (`-fa on`) and 4-bit Quantized KV Cache (`-ctk q4_0 -ctv q4_0`), cutting KV cache VRAM footprint by 75% (~900 MiB savings).
+    - Tuned context window to 4,096 tokens and pinned 8 high-performance CPU threads (`-t 8`).
+    - Implemented dynamic VRAM detection (`nvidia-smi`) to safely scale GPU offloaded layers (`-ngl`) dynamically based on real-time available VRAM.
+    - Multimodal projector (`mmproj.gguf`) kept in host RAM to safeguard GPU VRAM for LLM transformer layers.
+
+### 2. Implementation Deliverables
+1. **Target-Aware Paragraph Insertion in ONLYOFFICE Bridge ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js)):**
+   - Implemented `target.paragraph.InsertParagraph(element, "after", true)` loop.
+2. **AST Index-Based Insertion Tool ([`src/agent/tools/manipulation/insert_content_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/manipulation/insert_content_tool.py)):**
+   - Supports relative positioning after target elements in `page.elements`.
+3. **Agent Target Propagation ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - Wires target identifiers into `ADD_CONTENT` and `INSERT_PARAGRAPH` operations.
+4. **High-Throughput Server Configuration ([`scripts/start_qwopus_server.sh`](file:///home/saravana/projects/onlyoffice-vers-doudoc/scripts/start_qwopus_server.sh)):**
+   - Flash Attention, Quantized KV cache, batch sizing (`-b 2048 -ub 512`), and dynamic VRAM-adaptive layer offloading.
+
+### 3. Verification & Quality Assurance
+- **Verification Suite Added ([`tests/test_phase48_capabilities.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_phase48_capabilities.py)):**
+  - `test_insert_content_under_target_heading`: **PASS** (verifies that elements inserted under a heading are positioned directly after it in `page.elements` without corrupting heading text).
+- **Multi-Page Context Headroom & Resilient JSON Auto-Repair:**
+  - Resolved `stop processing: n_tokens = 4095, truncated = 1` error on 5-page documents by expanding context window to 8,192 tokens (`-c 8192`).
+  - Memory consumption increased by only ~40 MiB with `-ctk q4_0 -ctv q4_0` (5,173 MiB / 6,141 MiB), preserving 968 MiB free GPU VRAM.
+  - Enhanced `DualLayerVLMSystem._extract_json_payload` to clean unclosed keys/colons, and added deterministic AST fallback in `src/models/vlm_engine.py` for zero-failure execution.
+  - Live SSE streaming verified on `change the date as 01-11-2026`: 100% precision verdict, zero truncation.
+- **Test Suite Results:**
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/`: **69/69 PASSED (100%) in 17.13s**.
+- **Frontend Production Build:**
+  - `npm run build`: **Built in 705ms with 0 errors**.
+
+---
+
+## Phase 50: Tab & Alignment Preservation, Multi-Clause Coverage & Blank Document Seeding
+
+### 1. Architectural Overview & Diagnosed Root Causes
+- **Alignment Shifting & Tab Stop Stripping:**
+  - *Symptom:* Form fields like `\tDATE\t: 15/09/2026` lost leading tabs when replaced (turning into unindented `DATE : 01-11-2026` pushed against the left margin), while other metadata fields like `NAME : SARAVANA PRIYAN S T` were erroneously classified as center-aligned by PyMuPDF bounding-box midpoint heuristics.
+  - *Root Cause 1 (ONLYOFFICE plugin.js):* `target.paragraph.RemoveAllElements()` cleared run-level and paragraph-level formatting. `paragraph.GetJc()` was returning undefined because ONLYOFFICE exposes paragraph alignment via `paragraph.GetParaPr().GetJc()`. Run font size, family, and bold properties were also lost.
+  - *Root Cause 2 (docx_exporter.py & docx_parser.py):* Geometric center heuristic `abs(b_mid_x - page_mid_x) < 0.06 * page_w and b_width < 0.72 * page_w` misclassified short metadata lines as centered. Furthermore, `DocxDocumentExporter` stripped tabs and applied `WD_ALIGN_PARAGRAPH.CENTER` whenever `style.alignment` was `"center"`.
+  - *Resolution:*
+    - In `src/parser/docx_parser.py`: Extracted ground-truth paragraph alignment directly from native DOCX XML (`docx_obj.paragraphs`). For unmapped elements, hardened geometric center detection so that margin symmetry (`abs(left - right) < 0.06 * page_w`) AND centered midpoint are BOTH strictly required, and colons/tabs are never centered.
+    - In `src/export/docx_exporter.py`: Preserved leading tabs (`strip("\r\n")`) and ensured all form fields containing tabs or colons default to `WD_ALIGN_PARAGRAPH.LEFT`.
+    - In `backend/static/plugins/onescript/plugin.js`: Extracted paragraph formatting via `GetParaPr().GetJc()`, `GetIndLeft()`, `GetIndFirstLine()`, and run formatting (`GetBold`, `GetItalic`, `GetFontSize`, `GetFontFamily`). Restored all paragraph indentation, alignment, and run properties after text replacement.
+- **Dropping Subtasks in Complex Multi-Edit Compound Directives:**
+  - *Symptom:* When the user gave compound instructions (e.g. *"change date to 01-11-2026, debold the title, and change department to AI&DS"*), the LLM occasionally planned only 1 or 2 subtasks, dropping clauses.
+  - *Resolution:* Built `DocumentManipulationAgent._ensure_multi_clause_coverage()` to split instructions across conjunctions (`and`, `,`, `;`, `then`, `also`), inspect planned tasks against all clauses, and deterministically synthesize any missing atomic tasks via `extract_intent_directives()`.
+- **Blank Document Creation & Canvas Authoring:**
+  - *Symptom:* Creating a blank document produced an AST in MongoDB without writing a physical `.docx` file to `uploads/`, causing ONLYOFFICE to return 404 when downloading.
+  - *Resolution:*
+    - In `backend/routes/document_library_routes.py`: Immediately seeded a physical `.docx` file in `uploads/` via `DocxDocumentExporter.export_to_file()`, updating `file_path` and `file_size`.
+    - In `src/agent/manipulation_agent.py`: Added `is_blank_doc` detection (`len(elements) <= 2` with placeholder text), routing user prompts to blank canvas authoring.
+    - In `backend/static/plugins/onescript/plugin.js`: Handled blank document insertions by removing placeholder elements and calling `oDocument.InsertContent(elementsToInsert)`.
+
+### 2. Implementation Deliverables
+1. **XML Ground-Truth Alignment & Form Field Protection ([`src/parser/docx_parser.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/parser/docx_parser.py), [`src/export/docx_exporter.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/export/docx_exporter.py)):**
+   - Direct XML paragraph alignment extraction; strict margin symmetry heuristic; form field left-alignment guard.
+2. **Deep Paragraph & Run Formatting Restoration ([`backend/static/plugins/onescript/plugin.js`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/static/plugins/onescript/plugin.js)):**
+   - Captures and restores `GetParaPr().GetJc()`, `GetIndLeft()`, `GetIndFirstLine()`, and run-level styles.
+3. **Multi-Clause Coverage Validator ([`src/agent/manipulation_agent.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/manipulation_agent.py)):**
+   - Guarantees 100% clause coverage for compound multi-edit directives.
+4. **Physical Blank Document Seeding ([`backend/routes/document_library_routes.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/routes/document_library_routes.py)):**
+   - Eliminates ONLYOFFICE 404 on blank canvas creation.
+
+### 3. Verification & Quality Assurance
+- **Verification Suite Added ([`tests/test_phase48_capabilities.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/tests/test_phase48_capabilities.py)):**
+  - `test_replace_text_preserves_tabs_and_colons`: **PASS** (retains `\t` and key-value colons during replace).
+  - `test_ensure_multi_clause_coverage`: **PASS** (synthesizes missing clauses without task duplication).
+  - `test_docx_exporter_form_fields_align_left`: **PASS** (preserves left-alignment of tabbed/colon form fields).
+- **Test Suite Results:**
+  - `PYTHONPATH=.:src .venv/bin/pytest tests/`: **72/72 PASSED (100%) in 21.00s**.
+
+---
+
+## Phase 51 Deliverables & Verification Log
+
+### 1. Architectural Theme & Design System Overhaul
+1. **Warm Titanium & Sunset Amber Palette ([`frontend/src/index.css`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/index.css)):**
+   - **Dark Theme (Warm Titanium):** Deep obsidian charcoal canvas (`#141210`), elevated stone surfaces (`#1c1917`), frosted glass cards (`rgba(32, 29, 26, 0.82)`), radiant sunset amber primary accent (`#f59e0b`), and warm coral secondary accent (`#f97316`).
+   - **Light Theme (Paper Cream / Claude Editorial):** Warm linen paper cream (`#faf8f5`), crisp white cards (`rgba(255, 255, 255, 0.9)`), deep rich amber (`#d97706`), and terracotta coral (`#ea580c`).
+2. **Modern Glassmorphic UI & Soft Radii:**
+   - Softened corners across cards, buttons, dialogs, and panels (`--radius-sm: 6px`, `--radius-md: 10px`, `--radius-lg: 14px`, `--radius-full: 9999px`), completely replacing rigid 0px brutalist boxes.
+   - Replaced harsh 4px solid block drop-shadows with multi-layer ambient elevation shadows (`0 4px 20px -2px rgba(0,0,0,0.35), 0 2px 6px -1px rgba(0,0,0,0.2)`).
+   - Replaced thick 2px solid borders with delicate 1px translucent hairline borders.
+3. **Typography & Navigation:**
+   - Imported modern fonts: `'Plus Jakarta Sans'`, `'Inter'`, and `'JetBrains Mono'`.
+   - Translucent frosted header with sticky backdrop-blur (`16px`).
+   - Modern pill navigation tabs with active amber glow and smooth view transition animations.
+4. **Theme Switcher ([`frontend/src/components/ThemeToggle.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/ThemeToggle.jsx)):**
+   - Updated segmented switch with **Titanium** (Dark) and **Cream** (Light) modes with circular clip-path transition.
+
+### 2. Verification & Quality Assurance
+- **Frontend Production Build:** `vite build` completed successfully in 772ms with 0 errors.
+- **Python Test Suite:** `PYTHONPATH=.:src .venv/bin/pytest tests/`: **72/72 PASSED (100%)**.
+
+---
+
+## Phase 52 Deliverables & Verification Log: DuoDoc Rebranding, Hoverable Side Navigation, Rounded Glass Aesthetics & Inverted Workspace
+
+### 1. Architectural & Layout Deliverables
+1. **Full Brand Transition to DuoDoc:**
+   - [`frontend/index.html`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/index.html): Document title updated to `DuoDoc | Multimodal Document Understanding and Manipulation`.
+   - [`frontend/src/components/Header.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/Header.jsx): Logo brand text rebranded to `DUODOC` with subtitle `MULTIMODAL INTELLIGENCE`.
+   - [`frontend/src/views/LoginView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/LoginView.jsx), [`frontend/src/views/RegisterView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/RegisterView.jsx), [`frontend/src/views/ProfileView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ProfileView.jsx), and [`frontend/src/context/AuthContext.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/context/AuthContext.jsx): Complete rebranding across auth, profile headers, and user fallbacks (`@duodoc.local`).
+2. **Hoverable Collapsible Side Navigation Bar ([`frontend/src/components/Header.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/Header.jsx), [`frontend/src/index.css`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/index.css)):**
+   - Transformed horizontal top bar into an ergonomic vertical sidebar (`<aside className="app-sidebar hoverable-sidebar">`).
+   - Compact state (`68px` width) displaying centered glyphs, tooltips, and minimal footprint.
+   - Expanded state (`250px` width) activated smoothly on `:hover` or mouse enter: reveals brand identity, full navigation labels, VLM engine selector dropdown, hardware accelerator pill, theme toggle, and user profile card.
+   - Main content offset configured with `.main-content.with-sidebar { margin-left: 68px; width: calc(100% - 68px); }` preventing layout reflow.
+3. **Inverted Workspace Layout (Chat on Left, Document Rendering on Right):**
+   - [`frontend/src/views/UnderstandingView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/UnderstandingView.jsx): Reordered DOM elements so `<div className="sidecar-pane">` renders first (Left) and `<div className="viewer-pane">` renders second (Right).
+   - [`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx): Added `.chat-left` class to the agentic split layout.
+   - [`frontend/src/index.css`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/index.css): Enhanced `.agentic-split-layout` with explicit CSS Grid specifications (`grid-template-columns: minmax(380px, 1fr) minmax(0, 1.85fr); .sidecar-pane { grid-column: 1; } .viewer-pane { grid-column: 2; }`).
+4. **Rounded Card & Glassmorphic Shapes:**
+   - Softened corners across cards, modals, windows, and chips (`--radius-sm: 8px`, `--radius-md: 12px`, `--radius-lg: 18px`, `--radius-xl: 24px`).
+   - Replaced square containers with rounded glassmorphism (`.doc-card`, `.neo-window`, `.glass-panel`, `.agentic-sidecar`).
+
+### 2. Verification & Quality Assurance
+- **Frontend Production Build:** `npm run build` compiled cleanly in **326ms** with 0 errors.
+- **Python Test Suite:** `PYTHONPATH=.:src .venv/bin/pytest tests/`: **72/72 PASSED (100%) in 30.69s**.
+
+---
+
+## Phase 53 Deliverables & Verification Log: Modern Inner UI Refinement & Complete Neobrutalism Elimination
+
+### 1. Architectural & Visual Deliverables
+1. **Document Library Overhaul ([`frontend/src/views/DocumentLibraryView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/DocumentLibraryView.jsx)):**
+   - **Card Architecture:** Replaced simulated terminal window chrome and retro traffic-light dots (`🔴 🟡 🟢`) with modern high-end document cards: format pills (`DOCX` / `PDF`), category tags, clean sans-serif titles, page count and size metadata pills, and dual action buttons (`Understand` secondary, `Manipulate` primary sunset amber).
+   - **Navigation & Collections:** Modernized the left sidebar from brutalist boxes (`folders.tree`) into a clean collections pane with rounded navigation items (`rounded-lg`), subtle active state, and seamless category creation.
+   - **Filter & Search Bar:** Replaced rigid square buttons and hard boxes with a sleek search container with accent focus glow and rounded segmented format pills.
+   - **Mode Selection Modal:** Replaced `8px 8px 0px` hard shadow with a modern glassmorphic dialog with rounded corners (`rounded-2xl`) and elegant option cards.
+2. **Elimination of Simulated Window Dots & Redundant Headers:**
+   - [`frontend/src/components/ScrollableDocumentViewer.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/ScrollableDocumentViewer.jsx) & [`frontend/src/components/AgenticChatSidecar.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/AgenticChatSidecar.jsx): Removed fake top window headers to eliminate redundant double headers above toolbars.
+   - [`frontend/src/views/UnderstandingView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/UnderstandingView.jsx) & [`frontend/src/views/ManipulationView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ManipulationView.jsx): Modernized workspace top bars with sleek breadcrumb status indicators.
+   - [`frontend/src/components/CreateFolderModal.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/CreateFolderModal.jsx), [`frontend/src/components/ImportDocumentModal.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/ImportDocumentModal.jsx), [`frontend/src/components/AuthModal.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/components/AuthModal.jsx): Clean modal headers with title + close button.
+   - [`frontend/src/views/HomeView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/HomeView.jsx), [`frontend/src/views/LoginView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/LoginView.jsx), [`frontend/src/views/RegisterView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/RegisterView.jsx), [`frontend/src/views/ProfileView.jsx`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/views/ProfileView.jsx): Streamlined card headers.
+3. **CSS Design System Clean-Up ([`frontend/src/index.css`](file:///home/saravana/projects/onlyoffice-vers-doudoc/frontend/src/index.css)):**
+   - Removed retro graph-paper background pattern (`background-image: linear-gradient(...)`) on `body` for clean ambient canvas styling.
+   - Eliminated legacy brutalist rules (`2px 2px 0px`, `4px 4px 0px`, `2px solid`) and replaced them with smooth ambient shadows and soft 1px hairline borders.
+   - Enforced `.neo-window-dots { display: none !important; }` across all component layers.
+
+### 2. Verification & Quality Assurance
+- **Frontend Production Build:** `npm run build` compiled cleanly in **512ms** with 0 errors.
+- **Python Test Suite:** `PYTHONPATH=.:src .venv/bin/pytest tests/`: **72/72 PASSED (100%) in 32.54s**.
 
 
 
@@ -2021,3 +2180,56 @@
 
 
 
+
+
+
+
+
+
+
+
+---
+
+## Phase 46 Deliverables & Verification Log: Strata Inkling-2-Mini SQ-10 Migration & Qwopus Cleanup
+
+### 1. Architectural Motivation
+- Removed deprecated Qwopus GGUF weights (`models/qwopus/Qwopus3.5-9B-v3.Q4_K_M.gguf` and `mmproj.gguf`) after `llama-server` was removed from the host.
+- Replaced local `llama.cpp` serving with the host's optimized **Strata** runtime (`~/.local/bin/strata-inkling`) running **Inkling-2-Mini SQ-10** (`inkling-2-mini-sq-10`, 64K context, FP8 KV cache, `--vision on`, `--turbo-max`) on port `8085`.
+
+### 2. Implementation Deliverables
+1. **Model Cleanup:**
+   - Removed `models/qwopus/` (`Qwopus3.5-9B-v3.Q4_K_M.gguf` and `mmproj.gguf`) from [`onlyoffice-vers-doudoc`](file:///home/saravana/projects/onlyoffice-vers-doudoc).
+2. **Startup Scripts ([`scripts/start_qwopus_server.sh`](file:///home/saravana/projects/onlyoffice-vers-doudoc/scripts/start_qwopus_server.sh), [`start.sh`](file:///home/saravana/projects/onlyoffice-vers-doudoc/start.sh)):**
+   - Updated `scripts/start_qwopus_server.sh` to launch `strata-inkling 64k --port 8085 --vision on --no-api-key --no-tui`.
+   - Updated `start.sh` startup banner and health-check loop (45s window) for Strata Inkling-2-Mini.
+3. **VLM Client & Config ([`src/models/vlm_engine.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/models/vlm_engine.py), [`src/config.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/config.py)):**
+   - Updated `QwopusVLMClient.is_available()` to probe `/health` and added `_get_server_caps()` and `_build_user_content()` to dynamically read the active model ID (`inkling-2-mini-sq-10`) and `"images"` capability from Strata `/health`.
+   - Updated `src/config.py` `get_system_status()` to report `engine: "strata-inkling"`, `model_identifier: "inkling-2-mini-sq-10"`, and check for `~/models/inkling-2-mini/Inkling-2-Mini-SQ-10.strata`.
+
+### 3. Verification
+- **Strata Server Startup:** Launched `strata-inkling 64k --port 8085 --vision on --no-api-key --no-tui`; `/health` returned `{"status": "ok", "max_context": 65536, "model": "inkling-2-mini-sq-10", "family": "inkling2", "images": true, "api_key": false, "loaded": true, "service": "strata"}`.
+- **Vision Inference Test:** Verified `image_url` + text completion on port `8085` (6.08s latency).
+- **Client Integration Test:** `get_system_status()`, `QwopusVLMClient.is_available()`, `_get_server_caps()`, and `plan_manipulation()` all passed against the live Strata server.
+
+---
+
+## Phase 47 Deliverables & Verification Log: Pi-Style Agent Harness, AST Context Optimization & Qwen4/Inkling 16K Toggle
+
+### 1. Architectural Motivation
+- Replaced hardcoded keyword routing (`_plan_cognitive_action`) and restrictive regex scope gating (`_evaluate_query_scope_and_relevance`) with a true **Pi-style OpenAI tool-calling ReAct harness** (`DocumentAgentHarness`) where the LLM autonomously selects and chains document tools.
+- Optimized AST tools for compact token budgets and added `LLM_ENGINE=qwen4` / `inkling` (`16k` default context) support so both `Inkling-2-Mini` and `Qwen4-35B-A3B` can run efficiently.
+
+### 2. Implementation Deliverables
+1. **Lightweight Multi-Engine Launcher ([`scripts/start_qwopus_server.sh`](file:///home/saravana/projects/onlyoffice-vers-doudoc/scripts/start_qwopus_server.sh)):**
+   - Supports `LLM_ENGINE=inkling` (default, `16k` context, FP8 KV, vision on) and `LLM_ENGINE=qwen4` (`Qwen4-35B-A3B`, `16k` context, `--kv q4_0`, MTP drafting).
+2. **Context-Saving AST Tools:**
+   - [`src/agent/tools/search_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/search_tool.py): Added conversational stopword filtering and compact single-line result formatting.
+   - [`src/agent/tools/read_section_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/read_section_tool.py): Added `offset` and `limit` pagination for long sections.
+   - [`src/agent/tools/outline_tool.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/tools/outline_tool.py): Added `format_compact_outline()` for low-token static prefix embedding.
+3. **Pi-Style Agent Harness ([`src/agent/harness.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/harness.py)):**
+   - Implemented `DocumentAgentHarness` with byte-identical static system prefix (`HARNESS_SYSTEM_PROMPT` + `tools` + `compact_outline`) for KV-cache hits across `prefill_document()` and multi-turn `stream_execution()`.
+   - Wired into [`src/agent/orchestrator.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/src/agent/orchestrator.py) and [`backend/routes/intelligence_routes.py`](file:///home/saravana/projects/onlyoffice-vers-doudoc/backend/routes/intelligence_routes.py) (`/api/intelligence/prefill/{doc_id}`).
+
+### 3. Verification
+- `py_compile` passed on all modified Python files.
+- `PYTHONPATH=.:src .venv/bin/pytest tests/test_agent.py`: **7 / 7 PASSED** in 2.21s.

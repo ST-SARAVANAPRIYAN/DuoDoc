@@ -75,6 +75,16 @@ def startup_event():
     except Exception as e:
         print(f"Startup MongoDB initialization warning: {e}")
 
+    # Pre-warm Strata KV prefix cache (system prompt + tool schemas) in background
+    import threading
+    def _warm_strata_prefix():
+        try:
+            from agent.harness import DocumentAgentHarness
+            DocumentAgentHarness().prefill_global_prefix()
+        except Exception:
+            pass
+    threading.Thread(target=_warm_strata_prefix, daemon=True).start()
+
 
 @app.get("/")
 def root():

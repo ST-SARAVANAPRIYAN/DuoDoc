@@ -102,15 +102,6 @@ const ScrollableDocumentViewer = forwardRef(function ScrollableDocumentViewer(
 
   return (
     <div className="scrollable-doc-viewer neo-window" ref={containerRef}>
-      <div className="neo-window-header">
-        <div className="neo-window-dots">
-          <span className="dot-red" />
-          <span className="dot-yellow" />
-          <span className="dot-green" />
-        </div>
-        <span className="neo-window-title font-mono">document.canvas</span>
-      </div>
-
       {/* Top Toolbar */}
       <div className="viewer-toolbar">
         <div className="toolbar-left">
@@ -319,31 +310,39 @@ const ScrollableDocumentViewer = forwardRef(function ScrollableDocumentViewer(
                       </div>
                     )}
 
-                    {/* Citation Grounding Box */}
-                    {isCitationOnThisPage && activeCitation.bbox && activeCitation.bbox.length === 4 && (() => {
-                      const isNearTop = (activeCitation.bbox[1] / docH) < 0.04;
-                      return (
-                        <div
-                          className="citation-grounding-overlay"
-                          style={{
-                            left: `${(activeCitation.bbox[0] / docW) * 100}%`,
-                            top: `${(activeCitation.bbox[1] / docH) * 100}%`,
-                            width: `${((activeCitation.bbox[2] - activeCitation.bbox[0]) / docW) * 100}%`,
-                            height: `${Math.max(
-                              ((activeCitation.bbox[3] - activeCitation.bbox[1]) / docH) * 100,
-                              2.5
-                            )}%`,
-                          }}
-                        >
+                    {/* Citation Grounding Box(es) - supports single or multiple traces */}
+                    {(() => {
+                      const pageTraces = (activeCitation?.traces && activeCitation.traces.length > 0)
+                        ? activeCitation.traces.filter((t) => (t.page_idx ?? ((t.page_number || 1) - 1)) === pIdx && t.bbox?.length === 4)
+                        : (isCitationOnThisPage && activeCitation?.bbox?.length === 4
+                            ? [{ bbox: activeCitation.bbox, label: activeCitation.label || `Page ${pIdx + 1}` }]
+                            : []);
+
+                      return pageTraces.map((tr, trIdx) => {
+                        const tb = tr.bbox;
+                        const isNearTop = (tb[1] / docH) < 0.04;
+                        const tagLabel = tr.label || (tr.element_id ? `Page ${pIdx + 1}, #${tr.element_id}` : `Page ${pIdx + 1}`);
+                        return (
                           <div
-                            className="citation-grounding-tag"
-                            style={isNearTop ? { top: 'auto', bottom: '-22px' } : undefined}
+                            key={`cit_${pIdx}_${trIdx}`}
+                            className="citation-grounding-overlay"
+                            style={{
+                              left: `${(tb[0] / docW) * 100}%`,
+                              top: `${(tb[1] / docH) * 100}%`,
+                              width: `${((tb[2] - tb[0]) / docW) * 100}%`,
+                              height: `${Math.max(((tb[3] - tb[1]) / docH) * 100, 2.5)}%`,
+                            }}
                           >
-                            <MapPin size={10} />
-                            <span>{activeCitation.label || `Page ${pIdx + 1}`}</span>
+                            <div
+                              className="citation-grounding-tag"
+                              style={isNearTop ? { top: 'auto', bottom: '-22px' } : undefined}
+                            >
+                              <MapPin size={10} />
+                              <span>{tagLabel}</span>
+                            </div>
                           </div>
-                        </div>
-                      );
+                        );
+                      });
                     })()}
                   </div>
                 </div>

@@ -46,11 +46,11 @@ def create_access_token(data: dict) -> str:
 def get_current_user(authorization: Optional[str] = Header(None)):
     """
     Dependency extracting current user from Bearer JWT token.
-    Falls back to default demo user ('saravana') if unauthenticated.
+    Falls back to default demo user ('user') if unauthenticated.
     """
     db = get_db()
     if db is None:
-        return {"username": "saravana", "role": "user", "name": "Saravana Priyan S T", "id": "system"}
+        return {"username": "user", "role": "user", "name": "User", "id": "system"}
 
     if isinstance(authorization, str) and authorization.startswith("Bearer "):
         token = authorization.split(" ")[1]
@@ -70,7 +70,7 @@ def get_current_user(authorization: Optional[str] = Header(None)):
 
     # Fallback to default demo user
     try:
-        user = db["users"].find_one({"username": "saravana"})
+        user = db["users"].find_one({"username": "user"}) or db["users"].find_one({"username": "saravana"})
         if user:
             user["id"] = str(user.get("_id", "system"))
             user.pop("_id", None)
@@ -79,7 +79,7 @@ def get_current_user(authorization: Optional[str] = Header(None)):
     except Exception:
         pass
 
-    return {"username": "saravana", "role": "user", "name": "Saravana Priyan S T", "id": "system"}
+    return {"username": "user", "role": "user", "name": "User", "id": "system"}
 
 
 @router.post("/register")
@@ -185,13 +185,13 @@ def switch_role(req: SwitchRoleRequest, current_user: dict = Depends(get_current
                         "role": "admin"
                     }
             elif req.role == "user":
-                user_rec = db["users"].find_one({"username": "saravana"})
+                user_rec = db["users"].find_one({"username": "user"}) or db["users"].find_one({"username": "saravana"})
                 if user_rec:
                     target_user = {
-                        "id": str(user_rec.get("_id", "saravana")),
-                        "username": user_rec["username"],
-                        "email": user_rec.get("email", "saravana@mkce.ac.in"),
-                        "name": user_rec.get("name", "Saravana Priyan S T"),
+                        "id": str(user_rec.get("_id", "user")),
+                        "username": user_rec.get("username", "user"),
+                        "email": user_rec.get("email", "user@documind.local"),
+                        "name": user_rec.get("name", "User"),
                         "role": "user"
                     }
             elif current_user.get("id") and current_user["id"] != "system":

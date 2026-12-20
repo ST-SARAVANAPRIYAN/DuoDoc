@@ -14,6 +14,7 @@ from PIL import Image
 
 from schema import UnifiedDocument, DocumentElement
 from agent.registry import DocumentToolRegistry, get_default_tool_registry
+from agent.harness import DocumentAgentHarness
 
 try:
     from session_store import get_qwopus_client_instance, get_vlm_engine_instance
@@ -37,6 +38,7 @@ class DocumentAgentOrchestrator:
 
     def __init__(self, registry: Optional[DocumentToolRegistry] = None):
         self.registry = registry or get_default_tool_registry()
+        self.harness = DocumentAgentHarness(registry=self.registry)
 
     def _get_page_image(self, doc: UnifiedDocument, page_idx: int) -> Image.Image:
         """Safely loads or renders an RGB PIL Image for the given page index."""
@@ -369,6 +371,17 @@ class DocumentAgentOrchestrator:
         """
         start_time = time.perf_counter()
         qwopus = get_qwopus_client_instance()
+
+        if qwopus and qwopus.is_available():
+            yield from self.harness.stream_execution(
+                doc=doc,
+                query=query,
+                target_page_idx=target_page_idx,
+                scope_mode=scope_mode,
+                region_bbox=region_bbox,
+                max_iterations=max(5, max_iterations)
+            )
+            return
 
         # Step -0.5: Safe Abstention & Document Domain Boundary Gate
         is_valid_scope, abstention_msg = self._evaluate_query_scope_and_relevance(
