@@ -5,7 +5,9 @@ node_modules/
 dist/
 /models/
 *.log
-uploads/renders/
+uploads/
+dataset/
 data/db/
-data/mongodb.log
+data/mongodb.log*
 .pytest_cache/
+.DS_Store
