@@ -20,13 +20,13 @@ logger = logging.getLogger("DocumentHarness")
 
 HARNESS_SYSTEM_PROMPT = (
     "You are a Multimodal Document Intelligence Agent.\n"
-    "Tools: `get_document_outline`, `search_document`, `read_section` (supports offset/limit), "
+    "Tools: `get_document_outline`, `inspect_page`, `search_document`, `read_section` (offset/limit), "
     "`inspect_table`, `inspect_visual_region`, `show_grounding_traces`.\n\n"
     "RULES:\n"
-    "1. Check the Document Outline below, then call targeted tools (`search_document`, `read_section`, "
-    "`inspect_table`, `inspect_visual_region`) — do not guess.\n"
-    "2. Before your final answer, call `show_grounding_traces` with ALL key `element_id`s you inspected "
-    "(e.g. both figures when comparing 2 figures).\n"
+    "1. Check the Document Outline below. Use `inspect_page(page)` for overall summaries or page-wide questions; "
+    "use targeted tools (`search_document`, `read_section`, `inspect_table`, `inspect_visual_region`) for specific queries.\n"
+    "2. Before your final answer, call `show_grounding_traces` with ALL key `element_id`s (or `page_N` for full pages) "
+    "you inspected.\n"
     "3. Ground every number/fact in tool outputs or visual crops. If a target does not exist in the document, say so without calling `show_grounding_traces`.\n"
     "4. Reply concisely in Markdown. End with: Grounded: [element_id]"
 )
@@ -141,19 +141,20 @@ class DocumentAgentHarness:
         self,
         model_id: str,
         messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
         max_retries: int = 2
     ) -> Generator[Dict[str, Any], None, None]:
         """Streams one chat completion turn with automatic retry on transient connection/timeout errors."""
-        payload = {
+        payload: Dict[str, Any] = {
             "model": model_id,
             "messages": messages,
-            "tools": tools,
-            "tool_choice": "auto",
             "temperature": 0.15,
             "max_tokens": 1024,
             "stream": True
         }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
 
         last_err = None
         for attempt in range(max_retries):
@@ -387,6 +388,24 @@ class DocumentAgentHarness:
                             {"type": "text", "text": f"[Visual crop from {fn_name}]"}
                         ]
                     })
+
+        # Guarantee a written final answer if the loop exhausted max_iterations on a tool call
+        if not final_answer.strip():
+            try:
+                messages.append({
+                    "role": "user",
+                    "content": "Now provide your final Markdown answer based strictly on the tool observations above."
+                })
+                for ev in self._stream_completion(model_id, messages, tools=None):
+                    if ev["type"] == "thought_delta":
+                        all_thoughts.append(ev["delta"])
+                        yield ev
+                    elif ev["type"] == "content_delta":
+                        yield {"type": "answer_delta", "delta": ev["delta"]}
+                    elif ev["type"] == "turn_complete":
+                        final_answer = ev["content"]
+            except Exception as ex:
+                logger.error(f"Final synthesis turn error: {ex}")
 
         from models.vlm_engine import QwopusVLMClient
         if not collected_traces and inspected_anchors:

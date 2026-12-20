@@ -2233,3 +2233,34 @@
 ### 3. Verification
 - `py_compile` passed on all modified Python files.
 - `PYTHONPATH=.:src .venv/bin/pytest tests/test_agent.py`: **7 / 7 PASSED** in 2.21s.
+
+---
+
+## Phase 48: Pi-Style Manipulation Harness, Unified Tool Registry & Unboxed Manipulation UI
+- **Status:** Completed & Verified
+- **Summary of Changes:**
+  - **Manipulation Tool Suite (`src/agent/tools/manipulation/` & `src/agent/registry.py`):**
+    - Upgraded `ApplyStyleTool` (`apply_style`) with `subscript`, `superscript`, `indent_first_line`, span-level `target_text` substring styling, and `applied_plans` metadata output.
+    - Added 5 new manipulation tools: `ClearFormattingTool` (`clear_formatting`), `FindAndReplaceTool` (`find_and_replace`), `FormatListTool` (`format_list`), `SetBlockTypeTool` (`set_block_type`), and `EditTableCellTool` (`edit_table_cell`).
+    - Registered shared inspection tools (`get_document_outline`, `search_document`, `read_section`, `inspect_page`) alongside all 13 manipulation/verification tools in `get_manipulation_tool_registry()`.
+  - **Pi-Style Manipulation Harness (`src/agent/manipulation_harness.py` & `src/agent/manipulation_agent.py`):**
+    - Created `ManipulationAgentHarness(DocumentAgentHarness)` implementing OpenAI `tools` + `tool_calls` multi-turn execution with Strata auto-detection, KV-prefix outline caching, and `applied_plans` tracking.
+    - Wired `ManipulationAgentHarness` into `DocumentManipulationAgent.stream_manipulation()` for natural-language requests.
+  - **Unboxed Manipulation UI (`frontend/src/api/client.js` & `frontend/src/views/ManipulationView.jsx`):**
+    - Removed synthetic `onThoughtDelta` markdown injections in `streamManipulation` and forwarded `success` on `tool_result`.
+    - Replaced boxed `assistant-message-bubble` / `step-card` / `AUTONOMOUS EXECUTION TRACE` UI with the clean unboxed Antigravity-style `.assistant-turn-flow` + `.agent-timeline-unboxed` timeline, concise tool labels (`MANIP_TOOL_LABELS`), and auto-collapse (`expandedStepByMsg`).
+- **Verification:**
+  - `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py`: **40 passed** in 3.87s.
+  - `npm run build` in `frontend/`: Built cleanly in 1.02s.
+
+- **Post-Phase 48 UI & Harness Cleanup:**
+  - Removed the `Checkpoint #1 / Modified / Accept / Reject / Compare / Details` card and `Checkpoints Recorded` indicator from `ManipulationView.jsx`, along with raw `**` markdown in the welcome message.
+  - Wired `onAnswerDelta` in `streamManipulation` (`frontend/src/api/client.js`) and `ManipulationView.jsx` so assistant replies stream and render cleanly instead of being hidden behind checkpoint cards.
+  - Fixed `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`) so non-mutating turns (greetings/questions) report `has_mutations: false` and `decision: "CHAT"` instead of synthesizing `SET_STYLE / style -> true`.
+  - Verified: `npm run build` (`213ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `2.26s`).
+  - **Manipulation Sidebar, Stop/Steer & Harness Concurrency Optimization:**
+    - Constrained `.agentic-split-layout.chat-left .sidecar-pane` to `390px` default width with a draggable `.split-resize-handle` (`320px–560px`) in `ManipulationView.jsx` / `index.css` so ONLYOFFICE remains clearly visible.
+    - Added **Stop** (`AbortController`) and mid-run **Steer** controls to the Manipulation composer (`ManipulationView.jsx`).
+    - Upgraded `SearchDocumentTool` (`src/agent/tools/search_tool.py`) with morphological stemming (`_stem_token`) and match-centered 220-char snippets (`_extract_match_snippet`).
+    - Upgraded `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`) with `max_iterations=25`, duplicate read-call loop guard, concurrent execution for read-only tool batches via `ThreadPoolExecutor`, and a clean `tools=None` final summary fallback.
+    - Verified: `npm run build` (`327ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `2.47s`).

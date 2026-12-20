@@ -35,6 +35,7 @@ const TOOL_LABELS = {
   get_document_outline: { running: 'Scanning Outline...', done: 'Outline', failed: 'Outline Failed' },
   inspect_visual_region: { running: 'Inspecting Visual...', done: 'Visual Inspect', failed: 'Visual Inspect Failed' },
   inspect_table: { running: 'Inspecting Table...', done: 'Table Inspect', failed: 'Table Inspect Failed' },
+  inspect_page: { running: 'Scanning Page...', done: 'Page Scan', failed: 'Page Scan Failed' },
   show_grounding_traces: { running: 'Grounding Evidence...', done: 'Grounding Trace', failed: 'Grounding Failed' },
 };
 

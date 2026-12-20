@@ -91,36 +91,56 @@ def get_default_tool_registry() -> DocumentToolRegistry:
         from agent.tools.visual_inspector_tool import InspectVisualRegionTool
         from agent.tools.table_inspector_tool import InspectTableTool
         from agent.tools.grounding_trace_tool import ShowGroundingTracesTool
+        from agent.tools.page_inspector_tool import InspectPageTool
 
         _GLOBAL_REGISTRY.register(GetDocumentOutlineTool())
         _GLOBAL_REGISTRY.register(SearchDocumentTool())
         _GLOBAL_REGISTRY.register(ReadSectionTool())
         _GLOBAL_REGISTRY.register(InspectVisualRegionTool())
         _GLOBAL_REGISTRY.register(InspectTableTool())
+        _GLOBAL_REGISTRY.register(InspectPageTool())
         _GLOBAL_REGISTRY.register(ShowGroundingTracesTool())
 
     return _GLOBAL_REGISTRY
 
 
 def get_manipulation_tool_registry() -> DocumentToolRegistry:
-    """Returns the dedicated tool registry populated with atomic document manipulation tools."""
+    """Returns the dedicated tool registry populated with inspection + atomic manipulation tools."""
     global _MANIPULATION_REGISTRY
     if _MANIPULATION_REGISTRY is None:
         _MANIPULATION_REGISTRY = DocumentToolRegistry()
+        from agent.tools.outline_tool import GetDocumentOutlineTool
+        from agent.tools.search_tool import SearchDocumentTool
+        from agent.tools.read_section_tool import ReadSectionTool
+        from agent.tools.page_inspector_tool import InspectPageTool
         from agent.tools.manipulation.locate_element_tool import LocateElementTool
         from agent.tools.manipulation.apply_style_tool import ApplyStyleTool
         from agent.tools.manipulation.replace_text_tool import ReplaceTextTool
+        from agent.tools.manipulation.find_and_replace_tool import FindAndReplaceTool
+        from agent.tools.manipulation.clear_formatting_tool import ClearFormattingTool
         from agent.tools.manipulation.insert_content_tool import InsertContentTool
         from agent.tools.manipulation.delete_element_tool import DeleteElementTool
+        from agent.tools.manipulation.format_list_tool import FormatListTool
+        from agent.tools.manipulation.set_block_type_tool import SetBlockTypeTool
+        from agent.tools.manipulation.edit_table_cell_tool import EditTableCellTool
         from agent.tools.manipulation.inspect_geometry_tool import InspectGeometryTool
         from agent.tools.manipulation.compensatory_reflow_tool import CompensatoryReflowTool
         from agent.tools.manipulation.verify_mutation_tool import VerifyMutationTool
 
+        _MANIPULATION_REGISTRY.register(GetDocumentOutlineTool())
+        _MANIPULATION_REGISTRY.register(SearchDocumentTool())
+        _MANIPULATION_REGISTRY.register(ReadSectionTool())
+        _MANIPULATION_REGISTRY.register(InspectPageTool())
         _MANIPULATION_REGISTRY.register(LocateElementTool())
         _MANIPULATION_REGISTRY.register(ApplyStyleTool())
         _MANIPULATION_REGISTRY.register(ReplaceTextTool())
+        _MANIPULATION_REGISTRY.register(FindAndReplaceTool())
+        _MANIPULATION_REGISTRY.register(ClearFormattingTool())
         _MANIPULATION_REGISTRY.register(InsertContentTool())
         _MANIPULATION_REGISTRY.register(DeleteElementTool())
+        _MANIPULATION_REGISTRY.register(FormatListTool())
+        _MANIPULATION_REGISTRY.register(SetBlockTypeTool())
+        _MANIPULATION_REGISTRY.register(EditTableCellTool())
         _MANIPULATION_REGISTRY.register(InspectGeometryTool())
         _MANIPULATION_REGISTRY.register(CompensatoryReflowTool())
         _MANIPULATION_REGISTRY.register(VerifyMutationTool())

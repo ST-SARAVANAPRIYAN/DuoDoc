@@ -823,6 +823,20 @@ class DocumentManipulationAgent:
         """
         start_time = time.perf_counter()
 
+        # Route natural-language requests on Strata/Qwopus/Agent to the Pi-style Manipulation Harness
+        if not properties and engine in ("qwopus-9b", "qwopus", "strata", "manipulation-agent"):
+            from agent.manipulation_harness import ManipulationAgentHarness
+            harness = ManipulationAgentHarness(registry=self.registry)
+            yield from harness.stream_manipulation(
+                doc=doc,
+                instruction=instruction,
+                page_idx=page_idx,
+                target_id=target_id,
+                target_text=target_text,
+                max_iterations=6
+            )
+            return
+
         page = doc.pages[page_idx] if 0 <= page_idx < len(doc.pages) else doc.pages[0]
         elements = page.elements if page else []
 

@@ -8457,8 +8457,9 @@ body[data-theme='sakura'] .toolbar-segmented-btn.active {
 
 .agentic-split-layout.chat-left .sidecar-pane {
   flex-shrink: 0;
-  min-width: 340px;
-  max-width: 70%;
+  width: 390px;
+  min-width: 320px;
+  max-width: 55%;
 }
 
 .agentic-split-layout.chat-left .sidecar-pane .agentic-sidecar {

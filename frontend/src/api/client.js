@@ -182,6 +182,7 @@ export async function streamManipulation({
   renderEngine = 'canvas',
   abortSignal,
   onThoughtDelta,
+  onAnswerDelta,
   onTaskDecomposition,
   onAgentStep,
   onDone,
@@ -236,9 +237,10 @@ export async function streamManipulation({
 
         if (payload.type === 'thought_delta') {
           if (onThoughtDelta) onThoughtDelta(payload.delta);
+        } else if (payload.type === 'answer_delta') {
+          if (onAnswerDelta) onAnswerDelta(payload.delta);
         } else if (payload.type === 'task_decomposition') {
           if (onTaskDecomposition) onTaskDecomposition(payload.tasks);
-          if (onThoughtDelta && payload.delta) onThoughtDelta(payload.delta);
         } else if (payload.type === 'tool_call') {
           if (onAgentStep) {
             onAgentStep({
@@ -247,20 +249,15 @@ export async function streamManipulation({
               args: payload.args || {},
             });
           }
-          if (onThoughtDelta) {
-            onThoughtDelta(`\n🛠️ *Invoking tool:* \`${payload.tool}\` ...\n`);
-          }
         } else if (payload.type === 'tool_result') {
           if (onAgentStep) {
             onAgentStep({
               type: 'tool_result',
               tool: payload.tool,
+              success: payload.success !== false,
               summary: payload.summary,
               output: payload.output,
             });
-          }
-          if (onThoughtDelta) {
-            onThoughtDelta(`*Result:* ${payload.summary}\n`);
           }
         } else if (payload.type === 'done') {
           if (onDone) onDone(payload.result);

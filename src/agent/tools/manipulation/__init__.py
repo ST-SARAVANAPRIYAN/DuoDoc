@@ -10,6 +10,11 @@ from .delete_element_tool import DeleteElementTool
 from .inspect_geometry_tool import InspectGeometryTool
 from .compensatory_reflow_tool import CompensatoryReflowTool
 from .verify_mutation_tool import VerifyMutationTool
+from .clear_formatting_tool import ClearFormattingTool
+from .find_and_replace_tool import FindAndReplaceTool
+from .format_list_tool import FormatListTool
+from .set_block_type_tool import SetBlockTypeTool
+from .edit_table_cell_tool import EditTableCellTool
 
 __all__ = [
     "LocateElementTool",
@@ -19,5 +24,10 @@ __all__ = [
     "DeleteElementTool",
     "InspectGeometryTool",
     "CompensatoryReflowTool",
-    "VerifyMutationTool"
+    "VerifyMutationTool",
+    "ClearFormattingTool",
+    "FindAndReplaceTool",
+    "FormatListTool",
+    "SetBlockTypeTool",
+    "EditTableCellTool",
 ]

@@ -404,46 +404,56 @@ def test_target_resolution_preserves_selection_and_avoids_hijacking(sample_test_
 
 
 def test_qwopus_strict_no_fallback_when_offline(sample_test_doc, monkeypatch):
-    from models.vlm_engine import get_qwopus_client
-    qwopus = get_qwopus_client()
-    monkeypatch.setattr(qwopus, "is_available", lambda: False)
+    from agent.manipulation_harness import ManipulationAgentHarness
+    monkeypatch.setattr(ManipulationAgentHarness, "_get_server_caps", lambda self: (False, "strata", False))
 
     agent = DocumentManipulationAgent()
     events = list(agent.stream_manipulation(sample_test_doc, "remove the underline", engine="qwopus-9b"))
 
     assert len(events) == 1
     assert events[0]["type"] == "error"
-    assert "Qwopus 3.5 9B server is not active on port 8085" in events[0]["error"]
+    assert "Strata AI server is not active" in events[0]["error"]
 
 
 def test_qwopus_multi_task_stream_decomposition(sample_test_doc, monkeypatch):
-    from models.vlm_engine import get_qwopus_client
-    qwopus = get_qwopus_client()
-    monkeypatch.setattr(qwopus, "is_available", lambda: True)
+    from agent.manipulation_harness import ManipulationAgentHarness
+    monkeypatch.setattr(ManipulationAgentHarness, "_get_server_caps", lambda self: (True, "strata", False))
 
-    def mock_stream_plan(*args, **kwargs):
-        yield {"type": "thought_delta", "delta": "Thinking through multi-step instruction..."}
-        yield {
-            "type": "plan",
-            "plan": {
-                "tasks": [
+    call_count = {"n": 0}
+
+    def mock_stream_completion(self, model_id, messages, tools):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            yield {"type": "thought_delta", "delta": "Thinking through multi-step instruction..."}
+            yield {
+                "type": "turn_complete",
+                "content": "",
+                "tool_calls": [
                     {
-                        "target_id": "title_0",
-                        "operation": "SET_STYLE",
-                        "updates": {"font_size": 15, "color": "red", "underline": True},
-                        "reasoning": "Update title with size 15, red, underline"
+                        "id": "call_1",
+                        "function": {
+                            "name": "apply_style",
+                            "arguments": '{"target_element_ids": ["title_0"], "updates": {"font_size": 15, "color": "red", "underline": true}}'
+                        }
                     },
                     {
-                        "target_id": "para_0",
-                        "operation": "SET_STYLE",
-                        "updates": {"italic": True, "bold": False},
-                        "reasoning": "Update paragraph with italic, remove bold"
+                        "id": "call_2",
+                        "function": {
+                            "name": "apply_style",
+                            "arguments": '{"target_element_ids": ["para_0"], "updates": {"italic": true, "bold": false}}'
+                        }
                     }
                 ]
             }
-        }
+        else:
+            yield {"type": "content_delta", "delta": "Updated title and paragraph styles."}
+            yield {
+                "type": "turn_complete",
+                "content": "Updated title and paragraph styles.",
+                "tool_calls": []
+            }
 
-    monkeypatch.setattr(qwopus, "stream_plan_manipulation", mock_stream_plan)
+    monkeypatch.setattr(ManipulationAgentHarness, "_stream_completion", mock_stream_completion)
 
     agent = DocumentManipulationAgent()
     events = list(agent.stream_manipulation(
@@ -452,17 +462,18 @@ def test_qwopus_multi_task_stream_decomposition(sample_test_doc, monkeypatch):
         engine="qwopus-9b"
     ))
 
-    decomp_evt = next(e for e in events if e["type"] == "task_decomposition")
-    assert len(decomp_evt["tasks"]) == 2
-    assert decomp_evt["tasks"][0]["target_ids"] == ["title_0"]
-    assert decomp_evt["tasks"][0]["updates"]["font_size"] == 15
-    assert decomp_evt["tasks"][1]["target_ids"] == ["para_0"]
-    assert decomp_evt["tasks"][1]["updates"]["italic"] is True
+    tool_calls = [e for e in events if e["type"] == "tool_call"]
+    assert len(tool_calls) == 2
+    assert tool_calls[0]["tool"] == "apply_style"
+    assert tool_calls[1]["tool"] == "apply_style"
 
     done_evt = next(e for e in events if e["type"] == "done")
     assert done_evt["result"]["success"] is True
     assert "title_0" in done_evt["result"]["target_element_ids"]
     assert "para_0" in done_evt["result"]["target_element_ids"]
+    assert sample_test_doc.pages[0].elements[0].style.font_size == 15
+    assert sample_test_doc.pages[0].elements[1].style.italic is True
+    assert sample_test_doc.pages[0].elements[1].style.bold is False
 
 
 def test_resilient_json_repair_cuts():

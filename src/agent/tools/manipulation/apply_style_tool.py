@@ -51,9 +51,16 @@ class ApplyStyleTool(BaseDocumentTool):
                         "line_spacing": {"type": "number"},
                         "letter_spacing": {"type": "number"},
                         "indent": {"type": "number"},
+                        "indent_first_line": {"type": "number"},
                         "highlight": {"type": "boolean"},
+                        "subscript": {"type": "boolean"},
+                        "superscript": {"type": "boolean"},
                         "text_case": {"type": "string", "enum": ["uppercase", "lowercase", "capitalize", "titlecase", "none"]}
                     }
+                },
+                "target_text": {
+                    "type": "string",
+                    "description": "Optional specific word/substring inside the element to style instead of the full block."
                 }
             },
             "required": ["target_element_ids", "updates"]
@@ -62,6 +69,7 @@ class ApplyStyleTool(BaseDocumentTool):
     def execute(self, doc: UnifiedDocument, **kwargs) -> ToolResult:
         target_ids = kwargs.get("target_element_ids", [])
         updates = kwargs.get("updates", {})
+        target_text = kwargs.get("target_text")
 
         if isinstance(target_ids, str):
             target_ids = [target_ids]
@@ -88,6 +96,7 @@ class ApplyStyleTool(BaseDocumentTool):
 
         applied_diffs: Dict[str, Dict[str, Any]] = {}
         inverses: Dict[str, Dict[str, Any]] = {}
+        applied_plans: List[Dict[str, Any]] = []
         missing_ids: List[str] = []
 
         for raw_tid in target_ids:
@@ -112,15 +121,24 @@ class ApplyStyleTool(BaseDocumentTool):
                 "line_spacing": elem.style.line_spacing,
                 "letter_spacing": elem.style.letter_spacing,
                 "highlight": elem.style.highlight,
-                "indent": elem.style.indent
+                "indent": elem.style.indent,
+                "subscript": elem.style.subscript,
+                "superscript": elem.style.superscript,
             }
 
-            # Calculate inverse updates for rollback
             inverse_props = {k: before_style.get(k) for k in normalized_updates.keys()}
             inverses[tid] = inverse_props
 
-            # Apply properties via DocumentStateExecutor
-            DocumentStateExecutor._apply_props_to_element(elem, normalized_updates)
+            # Substring / span-level styling when target_text is a strict substring
+            if target_text and target_text.strip() and target_text.strip().lower() in elem.text.lower() and len(target_text.strip()) < int(0.8 * len(elem.text)):
+                spans = elem.metadata.setdefault("spans", [])
+                existing = next((s for s in spans if s.get("text", "").lower() == target_text.strip().lower()), None)
+                if existing:
+                    existing.setdefault("style", {}).update(normalized_updates)
+                else:
+                    spans.append({"text": target_text.strip(), "style": dict(normalized_updates)})
+            else:
+                DocumentStateExecutor._apply_props_to_element(elem, normalized_updates)
 
             after_style = {
                 "font_family": elem.style.font_family,
@@ -134,7 +152,9 @@ class ApplyStyleTool(BaseDocumentTool):
                 "line_spacing": elem.style.line_spacing,
                 "letter_spacing": elem.style.letter_spacing,
                 "highlight": elem.style.highlight,
-                "indent": elem.style.indent
+                "indent": elem.style.indent,
+                "subscript": elem.style.subscript,
+                "superscript": elem.style.superscript,
             }
 
             applied_diffs[tid] = {
@@ -142,6 +162,16 @@ class ApplyStyleTool(BaseDocumentTool):
                 "after": after_style,
                 "applied": normalized_updates
             }
+            primary_prop = list(normalized_updates.keys())[0]
+            applied_plans.append({
+                "target_id": tid,
+                "page_idx": page_idx,
+                "target_text": target_text.strip() if target_text else (elem.text or "").strip(),
+                "operation": "SET_STYLE",
+                "property": primary_prop,
+                "value": normalized_updates[primary_prop],
+                "updates": dict(normalized_updates),
+            })
 
         success = len(applied_diffs) > 0
         summary_msg = (
@@ -161,6 +191,7 @@ class ApplyStyleTool(BaseDocumentTool):
                 "affected_ids": list(applied_diffs.keys()),
                 "missing_ids": missing_ids,
                 "inverses": inverses,
-                "updates": normalized_updates
+                "updates": normalized_updates,
+                "applied_plans": applied_plans,
             }
         )

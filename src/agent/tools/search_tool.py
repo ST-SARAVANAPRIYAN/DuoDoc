@@ -68,6 +68,7 @@ class SearchDocumentTool(BaseDocumentTool):
         }
         raw_terms = [t for t in re.findall(r"\w+", q_lower) if len(t) > 2]
         terms = [t for t in raw_terms if t not in stopwords] or raw_terms or [q_lower]
+        stems = [self._stem_token(t) for t in terms]
 
         scored_matches: List[Dict[str, Any]] = []
 
@@ -88,13 +89,16 @@ class SearchDocumentTool(BaseDocumentTool):
                 if q_lower in t_lower:
                     score += 15.0
 
-                # Term overlap + lightweight prefix/stem matching (5+ chars)
+                # Term overlap + lightweight morphological stem & prefix matching
                 matched_distinct = 0
-                for term in terms:
+                for term, stem in zip(terms, stems):
                     if re.search(r"\b" + re.escape(term) + r"\b", t_lower):
                         score += 5.0
                         matched_distinct += 1
                     elif term in t_lower:
+                        score += 3.0
+                        matched_distinct += 1
+                    elif len(stem) >= 4 and stem in t_lower:
                         score += 2.5
                         matched_distinct += 1
                     elif len(term) >= 5 and term[:5] in t_lower:
@@ -132,7 +136,7 @@ class SearchDocumentTool(BaseDocumentTool):
 
         markdown_lines = [f"Search '{query}' ({len(top_matches)} hits):"]
         for idx, m in enumerate(top_matches, start=1):
-            snippet = m["text"][:150] + ("..." if len(m["text"]) > 150 else "")
+            snippet = self._extract_match_snippet(m["text"], q_lower, terms, stems, window=220)
             markdown_lines.append(
                 f"{idx}. [Page {m['page']} | #{m['element_id']} | {m['type']} | {m['score']:.0f}] {snippet}"
             )
@@ -147,3 +151,41 @@ class SearchDocumentTool(BaseDocumentTool):
                 "top_matches": top_matches
             }
         )
+
+    @staticmethod
+    def _stem_token(word: str) -> str:
+        """Lightweight morphological stemmer for matching related word forms."""
+        for suffix in (
+            "ibility", "ability", "ation", "ition", "ments", "ment",
+            "ness", "able", "ible", "tion", "sion", "ings", "ing",
+            "ies", "ers", "ed", "es", "ly", "s"
+        ):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+                return word[: -len(suffix)]
+        return word
+
+    @staticmethod
+    def _extract_match_snippet(
+        text: str, q_lower: str, terms: List[str], stems: List[str], window: int = 220
+    ) -> str:
+        """Extracts a contextual snippet centered around the best keyword match."""
+        if len(text) <= window:
+            return text
+        t_lower = text.lower()
+        match_pos = t_lower.find(q_lower)
+        if match_pos == -1:
+            positions = [t_lower.find(t) for t in terms + stems if len(t) >= 3]
+            valid = [p for p in positions if p != -1]
+            match_pos = min(valid) if valid else 0
+
+        half = window // 2
+        start = max(0, match_pos - half)
+        end = min(len(text), start + window)
+        if end == len(text):
+            start = max(0, end - window)
+        snippet = text[start:end].strip()
+        if start > 0:
+            snippet = "..." + snippet
+        if end < len(text):
+            snippet = snippet + "..."
+        return snippet

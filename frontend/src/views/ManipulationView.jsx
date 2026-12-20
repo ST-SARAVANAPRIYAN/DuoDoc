@@ -7,8 +7,40 @@ import {
   Maximize2, ArrowLeft, RefreshCw, Layers, History, Undo2, Redo2,
   Split, HelpCircle, ChevronDown, ChevronUp, Compass, Search, Wrench,
   Bold, Italic, Underline, Strikethrough, AlignJustify, Plus, Minus, Info,
-  Subscript, Superscript, CaseSensitive, Eraser, PlusCircle
+  Subscript, Superscript, CaseSensitive, Eraser, PlusCircle, Brain, AlertCircle, Square, CornerDownRight
 } from 'lucide-react';
+
+const MANIP_TOOL_LABELS = {
+  get_document_outline: { running: 'Scanning Outline...', done: 'Outline', failed: 'Outline Failed' },
+  inspect_page: { running: 'Scanning Page...', done: 'Page Scan', failed: 'Page Scan Failed' },
+  search_document: { running: 'Searching...', done: 'Search', failed: 'Search Failed' },
+  read_section: { running: 'Reading...', done: 'Read', failed: 'Read Failed' },
+  locate_elements: { running: 'Locating...', done: 'Locate', failed: 'Locate Failed' },
+  apply_style: { running: 'Styling...', done: 'Apply Style', failed: 'Style Failed' },
+  replace_text: { running: 'Replacing...', done: 'Replace Text', failed: 'Replace Failed' },
+  find_and_replace: { running: 'Replacing All...', done: 'Find & Replace', failed: 'Replace Failed' },
+  clear_formatting: { running: 'Clearing Style...', done: 'Clear Style', failed: 'Clear Failed' },
+  insert_content: { running: 'Inserting...', done: 'Insert', failed: 'Insert Failed' },
+  delete_element: { running: 'Deleting...', done: 'Delete', failed: 'Delete Failed' },
+  format_list: { running: 'Formatting List...', done: 'List Format', failed: 'List Failed' },
+  set_block_type: { running: 'Converting Block...', done: 'Block Type', failed: 'Convert Failed' },
+  edit_table_cell: { running: 'Editing Table...', done: 'Edit Cell', failed: 'Edit Cell Failed' },
+  inspect_geometry: { running: 'Auditing Layout...', done: 'Layout Audit', failed: 'Audit Failed' },
+  compensate_reflow: { running: 'Reflowing...', done: 'Reflow', failed: 'Reflow Failed' },
+  verify_mutation: { running: 'Verifying...', done: 'Verify', failed: 'Verify Failed' },
+};
+
+function getManipToolLabel(toolName, status) {
+  const entry = MANIP_TOOL_LABELS[toolName];
+  if (!entry) {
+    if (status === 'running') return `${toolName}...`;
+    if (status === 'failed') return `${toolName} Failed`;
+    return toolName;
+  }
+  if (status === 'running') return entry.running;
+  if (status === 'failed') return entry.failed;
+  return entry.done;
+}
 import {
   uploadDocument, fetchDocument, runManipulation, streamManipulation,
   undoManipulation, redoManipulation, getCheckpoints, getExportUrl
@@ -48,12 +80,55 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [expandedDetails, setExpandedDetails] = useState({});
-  const [expandedSteps, setExpandedSteps] = useState({});
+  const [expandedStepByMsg, setExpandedStepByMsg] = useState({});
+  const [sidecarWidth, setSidecarWidth] = useState(390);
+  const abortControllerRef = useRef(null);
+  const steeringRef = useRef(false);
 
-  const toggleStepExpanded = (stepKey) => {
-    setExpandedSteps((prev) => ({
+  const handleResizeMouseDown = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidecarWidth;
+    const onMouseMove = (moveEvt) => {
+      const delta = startX - moveEvt.clientX;
+      setSidecarWidth(Math.min(560, Math.max(320, startWidth + delta)));
+    };
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const handleStopStream = () => {
+    steeringRef.current = false;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.status === 'running'
+          ? {
+              ...m,
+              status: 'stopped',
+              text: m.text || 'Stopped by user.',
+              agentSteps: (m.agentSteps || []).map((s) => ({
+                ...s,
+                status: s.status === 'running' ? 'completed' : s.status,
+              })),
+            }
+          : m
+      )
+    );
+    setIsLoading(false);
+  };
+
+  const toggleStepDetail = (msgId, stepKey) => {
+    setExpandedStepByMsg((prev) => ({
       ...prev,
-      [stepKey]: !prev[stepKey],
+      [msgId]: prev[msgId] === stepKey ? null : stepKey,
     }));
   };
 
@@ -152,7 +227,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
         {
           id: `welcome-${Date.now()}`,
           role: 'assistant',
-          text: `**Loaded "${summary.filename}" (${summary.page_count} pages).**\n\nEnter natural language instructions to style, format, or restructure elements. Before each prompt, an invertible **Antigravity checkpoint** is recorded for instant rollback.`,
+          text: `Loaded "${summary.filename}" (${summary.page_count} pages). Enter natural language instructions to style, format, or restructure elements.`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         }
       ]);
@@ -263,39 +338,35 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
   }, [highlightChanges, lastMutationResult]);
 
   // Handle successful stream completion
-  const handleStreamDone = (res, assistantMsgId, targetPageIdx, promptToSend, checkpointId, checkpointLabel) => {
+  const handleStreamDone = (res, assistantMsgId, targetPageIdx) => {
     setUndoCount(res.undo_count || 0);
     setRedoCount(res.redo_count || 0);
 
+    const hasMutations = Boolean(res.applied_plans && res.applied_plans.length > 0);
     let targetBbox = res.target_bbox;
     if (!targetBbox && res.target_element_id && docSummary?.pages?.[targetPageIdx]?.elements) {
       const found = docSummary.pages[targetPageIdx].elements.find((e) => e.id === res.target_element_id);
       if (found) targetBbox = found.bbox;
     }
 
-    const mutResult = {
-      ...res,
-      page_idx: targetPageIdx,
-      target_bbox: targetBbox,
-      before_image_url: origPages[targetPageIdx]?.image_url || docSummary?.pages?.[targetPageIdx]?.image_url,
-    };
+    const mutResult = hasMutations
+      ? {
+          ...res,
+          page_idx: targetPageIdx,
+          target_bbox: targetBbox,
+          before_image_url: origPages[targetPageIdx]?.image_url || docSummary?.pages?.[targetPageIdx]?.image_url,
+        }
+      : null;
 
-    setLastMutationResult(mutResult);
-    setViewMode('modified');
-    setHighlightChanges(true);
+    if (hasMutations && mutResult) {
+      setLastMutationResult(mutResult);
+      setViewMode('modified');
+      setHighlightChanges(true);
+    }
 
     // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
-    if (editorEngine === 'onlyoffice' && onlyOfficeRef.current) {
-      const plansToExecute = (res.applied_plans && res.applied_plans.length > 0)
-        ? res.applied_plans
-        : [{
-            target_id: res.target_element_id,
-            target_text: res.target_text,
-            operation: res.operation || 'SET_STYLE',
-            property: res.property || 'bold',
-            value: res.value || true,
-            updates: res.applied_plans?.[0]?.updates || res.updates || {}
-          }];
+    if (hasMutations && editorEngine === 'onlyoffice' && onlyOfficeRef.current) {
+      const plansToExecute = res.applied_plans;
 
       plansToExecute.forEach((pPlan, pIdx) => {
         let targetEl = null;
@@ -378,10 +449,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           ? {
               ...m,
               status: res.success ? 'success' : 'failed',
-              decisionStatus: res.success ? 'pending' : null,
-              text: res.reasoning || (res.success ? 'Mutation applied and verified cleanly.' : 'Execution failed.'),
-              checkpointId,
-              checkpointLabel,
+              text: res.reasoning || m.text || (hasMutations ? 'Changes applied.' : 'Completed.'),
               manipResult: mutResult,
               agentSteps: (m.agentSteps || []).map((s) => ({ ...s, status: s.status === 'running' ? 'completed' : s.status })),
             }
@@ -396,9 +464,33 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     const promptToSend = instructionText || inputText;
     if (!promptToSend.trim() || !docSummary) return;
 
+    // Steer: if agent is currently running, abort current stream and pivot cleanly
+    if (isLoading && abortControllerRef.current) {
+      steeringRef.current = true;
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.status === 'running'
+            ? {
+                ...m,
+                status: 'stopped',
+                text: m.text || 'Steered to updated instruction.',
+                agentSteps: (m.agentSteps || []).map((s) => ({
+                  ...s,
+                  status: s.status === 'running' ? 'completed' : s.status,
+                })),
+              }
+            : m
+        )
+      );
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    steeringRef.current = false;
+
     const targetPageIdx = selectedPassage ? selectedPassage.pageIdx : 0;
-    const checkpointId = checkpointsList.length + 1;
-    const checkpointLabel = `Checkpoint #${checkpointId}: "${promptToSend.slice(0, 30)}${promptToSend.length > 30 ? '...' : ''}"`;
 
     // 1. Append User Message
     const userMsg = {
@@ -413,31 +505,22 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             pageIdx: selectedPassage.pageIdx,
           }
         : null,
-      checkpointId,
-      checkpointLabel,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    // 2. Initial Running Assistant Message with Step 1 (Planning)
+    // 2. Initial Running Assistant Message
     const assistantMsgId = `asst-${Date.now()}`;
     const initialAssistantMsg = {
       id: assistantMsgId,
       role: 'assistant',
       status: 'running',
       text: '',
-      checkpointId,
-      checkpointLabel,
       agentSteps: [
         {
-          id: 'step_plan',
-          phase: 'planning',
-          title: 'Planning & Task Decomposition',
-          tool: 'decompose_instruction',
+          id: `think_init_${Date.now()}`,
+          type: 'thinking',
+          content: '',
           status: 'running',
-          summary: 'Analyzing natural language directive and formulating atomic subtasks...',
-          tasks: [],
-          args: { instruction: promptToSend },
-          expanded: true,
         }
       ],
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -448,16 +531,6 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     setIsLoading(true);
     setError(null);
 
-    // Record checkpoint locally
-    const newCheckpoint = {
-      id: checkpointId,
-      label: checkpointLabel,
-      prompt: promptToSend,
-      pageIdx: targetPageIdx,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setCheckpointsList((prev) => [...prev, newCheckpoint]);
-
     try {
       await streamManipulation({
         documentId: docSummary.document_id,
@@ -467,93 +540,64 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
         targetText: selectedPassage?.selectedText || null,
         engine: activeEngine || 'qwopus-9b',
         renderEngine: 'canvas',
+        abortSignal: controller.signal,
         onThoughtDelta: (delta) => {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId
-                ? {
-                    ...m,
-                    thought: (m.thought || '') + delta,
-                  }
-                : m
-            )
-          );
-        },
-        onTaskDecomposition: (tasks) => {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
               const steps = [...(m.agentSteps || [])];
-              const planIdx = steps.findIndex((s) => s.phase === 'planning');
-              const updatedPlan = {
-                id: 'step_plan',
-                phase: 'planning',
-                title: `Task Decomposition (${tasks.length} Subtask${tasks.length !== 1 ? 's' : ''})`,
-                tool: 'decompose_instruction',
-                status: 'completed',
-                tasks: tasks,
-                summary: `Identified ${tasks.length} atomic subtask(s) from user directive.`,
-                expanded: false,
-              };
-              if (planIdx >= 0) {
-                steps[planIdx] = updatedPlan;
+              const lastIdx = steps.length - 1;
+              if (lastIdx >= 0 && steps[lastIdx].type === 'thinking' && steps[lastIdx].status === 'running') {
+                steps[lastIdx] = { ...steps[lastIdx], content: (steps[lastIdx].content || '') + delta };
               } else {
-                steps.unshift(updatedPlan);
+                steps.push({ id: `think_${Date.now()}_${steps.length}`, type: 'thinking', content: delta, status: 'running' });
               }
-              return { ...m, agentSteps: steps };
+              return { ...m, agentSteps: steps, thought: (m.thought || '') + delta };
             })
           );
         },
+        onAnswerDelta: (delta) => {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              return {
+                ...m,
+                text: (m.text || '') + delta,
+                agentSteps: (m.agentSteps || []).map((s) =>
+                  s.status === 'running' ? { ...s, status: 'completed' } : s
+                ),
+              };
+            })
+          );
+        },
+        onTaskDecomposition: () => {},
         onAgentStep: (stepEvt) => {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
-              const steps = [...(m.agentSteps || [])];
+              const steps = (m.agentSteps || []).map((s) =>
+                s.type === 'thinking' && s.status === 'running' ? { ...s, status: 'completed' } : s
+              );
 
               if (stepEvt.type === 'tool_call') {
-                let phase = 'tool';
-                let title = `Execute Tool: ${stepEvt.tool}`;
-                if (stepEvt.tool === 'locate_elements') {
-                  phase = 'searching';
-                  title = `Locating AST Elements: "${stepEvt.args?.query || promptToSend}"`;
-                } else if (stepEvt.tool === 'inspect_geometry') {
-                  phase = 'geometry';
-                  title = `Auditing Layout Geometry (Page ${(stepEvt.args?.page_idx ?? targetPageIdx) + 1})`;
-                } else if (stepEvt.tool === 'apply_style') {
-                  phase = 'applying';
-                  const props = Object.keys(stepEvt.args?.updates || {}).join(', ');
-                  title = `Applying Typography: ${props || 'Style Updates'}`;
-                } else if (stepEvt.tool === 'replace_text') {
-                  phase = 'applying';
-                  title = `Replacing Text in Element "${stepEvt.args?.target_element_id || ''}"`;
-                } else if (stepEvt.tool === 'compensate_reflow') {
-                  phase = 'reflow';
-                  title = `CP-GRE Compensatory Reflow (${stepEvt.args?.strategy || 'balanced'})`;
-                } else if (stepEvt.tool === 'verify_mutation') {
-                  phase = 'verification';
-                  title = 'Closed-Loop Verification & Precision Audit';
-                }
-
                 steps.push({
-                  id: `tool_${stepEvt.tool}_${Date.now()}`,
-                  phase,
-                  title,
+                  id: `tool_${stepEvt.tool}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'tool',
                   tool: stepEvt.tool,
                   status: 'running',
                   args: stepEvt.args || {},
-                  summary: 'Executing atomic manipulation tool...',
-                  expanded: true,
+                  summary: '',
                 });
               } else if (stepEvt.type === 'tool_result') {
-                const runningIdx = [...steps].reverse().findIndex((s) => s.tool === stepEvt.tool && s.status === 'running');
+                const nextStatus = stepEvt.success === false ? 'failed' : 'completed';
+                const runningIdx = [...steps].reverse().findIndex((s) => s.type === 'tool' && s.status === 'running');
                 if (runningIdx >= 0) {
                   const actualIdx = steps.length - 1 - runningIdx;
                   steps[actualIdx] = {
                     ...steps[actualIdx],
-                    status: 'completed',
-                    summary: stepEvt.summary || steps[actualIdx].summary,
-                    output: stepEvt.output,
-                    expanded: false,
+                    status: nextStatus,
+                    summary: stepEvt.summary || '',
+                    output: typeof stepEvt.output === 'string' ? stepEvt.output : JSON.stringify(stepEvt.output || '', null, 2),
                   };
                 }
               }
@@ -563,9 +607,16 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           );
         },
         onDone: (res) => {
-          handleStreamDone(res, assistantMsgId, targetPageIdx, promptToSend, checkpointId, checkpointLabel);
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
+          handleStreamDone(res, assistantMsgId, targetPageIdx);
         },
         onError: (err) => {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
+          if (controller.signal.aborted || steeringRef.current) return;
           setError(err.message || 'Manipulation failed');
           setMessages((prev) =>
             prev.map((m) =>
@@ -1654,14 +1705,6 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
               )}
             </div>
 
-            {/* Checkpoint Status Indicator */}
-            {checkpointsList.length > 0 && (
-              <div className="toolbar-controls-group" style={{ fontSize: '0.70rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-                <Bookmark size={12} color="#A78BFA" />
-                <span>{checkpointsList.length} Checkpoints Recorded</span>
-              </div>
-            )}
-
             {/* Editor Engine Switcher: ONLYOFFICE vs Classic Canvas */}
             <div className="toolbar-controls-group" style={{ marginLeft: 'auto' }}>
               <div style={{ display: 'inline-flex', background: 'rgba(0,0,0,0.3)', padding: '2px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
@@ -1739,10 +1782,16 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           )}
         </div>
 
+        <div
+          className="split-resize-handle"
+          onMouseDown={handleResizeMouseDown}
+          title="Drag to resize chat sidebar"
+        />
+
         {/* =========================================================================
             RIGHT PANE: AGENTIC MANIPULATION CHAT SIDECAR
             ========================================================================= */}
-        <div className="sidecar-pane">
+        <div className="sidecar-pane" style={{ width: `${sidecarWidth}px` }}>
           <div className="agentic-sidecar neo-window">
             {/* Sidecar Window Header */}
             <div className="sidecar-header">
@@ -1957,331 +2006,106 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                       </div>
                     )}
 
-                    {/* Assistant Message with Minimal Agent Execution Card */}
+                    {/* Assistant Turn (Unboxed Borderless IDE Flow) */}
                     {msg.role === 'assistant' && (
-                      <div className="assistant-message-bubble" style={{ width: '100%' }}>
-                        {/* 1. Structured Step-by-Step Autonomous Agent Feed with Dropdowns */}
+                      <div className="assistant-turn-flow">
+                        {/* 1. Unboxed Chronological Timeline with Auto-Collapse */}
                         {msg.agentSteps && msg.agentSteps.length > 0 && (
-                          <div className="agent-step-feed" style={{ marginBottom: msg.manipResult ? '0.75rem' : '0' }}>
-                            <div style={{ fontSize: '0.68rem', fontFamily: 'var(--font-mono)', fontWeight: 'bold', color: 'var(--accent)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                              <Sparkles size={11} />
-                              <span>AUTONOMOUS EXECUTION TRACE</span>
-                            </div>
-                            {msg.agentSteps.map((step, sIdx) => {
-                              const stepKey = `${msg.id}_${step.id || sIdx}`;
-                              const isExpanded = expandedSteps[stepKey] ?? (step.status === 'running' || step.expanded);
-                              const isRunning = step.status === 'running';
-                              const isSuccess = step.status === 'completed';
-                              const isFailed = step.status === 'failed' || step.status === 'error';
+                          <div className="agent-timeline-unboxed">
+                            <div className="agent-timeline">
+                              {msg.agentSteps.map((step, sIdx) => {
+                                const stepKey = step.id || `${msg.id}_step_${sIdx}`;
+                                const isOpen = expandedStepByMsg[msg.id] === stepKey;
+                                const isThinking = step.type === 'thinking' || step.tool === 'decompose_instruction';
 
-                              return (
-                                <div
-                                  key={step.id || sIdx}
-                                  className={`step-card ${isRunning ? 'step-card-active' : ''} ${isExpanded ? 'step-card-expanded' : ''}`}
-                                >
-                                  {/* Step Header with Dropdown Accordion Toggle */}
-                                  <div
-                                    className="step-card-header"
-                                    onClick={() => toggleStepExpanded(stepKey)}
-                                    title="Click to toggle process details"
-                                  >
-                                    <div className="step-card-title-group">
-                                      {step.phase === 'planning' && <Compass size={13} className="step-card-icon text-cyan-400" />}
-                                      {step.phase === 'searching' && <Search size={13} className="step-card-icon text-amber-400" />}
-                                      {step.phase === 'geometry' && <Maximize2 size={13} className="step-card-icon text-purple-400" />}
-                                      {step.phase === 'applying' && <Sliders size={13} className="step-card-icon text-emerald-400" />}
-                                      {step.phase === 'reflow' && <Layers size={13} className="step-card-icon text-pink-400" />}
-                                      {step.phase === 'verification' && <ShieldCheck size={13} className="step-card-icon text-emerald-400" />}
-                                      {!['planning', 'searching', 'geometry', 'applying', 'reflow', 'verification'].includes(step.phase) && (
-                                        <Wrench size={13} className="step-card-icon text-cyan-400" />
-                                      )}
-                                      <span className="step-card-title-text font-mono text-xs">{step.title}</span>
-                                    </div>
-
-                                    <div className="flex items-center gap-1.5">
-                                      {isRunning && (
-                                        <span className="step-card-badge badge-running">
-                                          <Loader2 size={10} className="step-spinner" />
-                                          <span>RUNNING</span>
+                                if (isThinking) {
+                                  return (
+                                    <div key={stepKey} className={`timeline-item timeline-thinking status-${step.status}`}>
+                                      <button
+                                        type="button"
+                                        className="timeline-row-btn"
+                                        onClick={() => toggleStepDetail(msg.id, stepKey)}
+                                      >
+                                        {step.status === 'running' ? (
+                                          <Loader2 size={14} className="step-spinner text-amber" />
+                                        ) : (
+                                          <Brain size={14} className="text-titanium" />
+                                        )}
+                                        <span className="timeline-label">
+                                          {step.status === 'running' ? 'Thinking...' : 'Thinking'}
                                         </span>
-                                      )}
-                                      {isSuccess && (
-                                        <span className="step-card-badge badge-success">
-                                          <Check size={10} />
-                                          <span>DONE</span>
-                                        </span>
-                                      )}
-                                      {isFailed && (
-                                        <span className="step-card-badge badge-error">
-                                          <AlertTriangle size={10} />
-                                          <span>FAIL</span>
-                                        </span>
-                                      )}
-
-                                      <span className="text-[var(--text-dim)] p-0.5">
-                                        {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {/* Collapsible Dropdown Content */}
-                                  {isExpanded && (
-                                    <div className="step-card-body">
-                                      {step.summary && (
-                                        <div style={{ fontSize: '0.73rem', color: 'var(--text)', marginBottom: '0.35rem', fontFamily: 'var(--font-mono)', lineHeight: '1.45' }}>
-                                          {step.summary}
+                                        <ChevronDown
+                                          size={13}
+                                          className={`accordion-chevron ${isOpen ? 'chevron-rotated' : ''}`}
+                                        />
+                                      </button>
+                                      {isOpen && (step.content || step.summary) && (
+                                        <div className="timeline-dropdown-body timeline-thinking-body">
+                                          {step.content || step.summary}
                                         </div>
                                       )}
+                                    </div>
+                                  );
+                                }
 
-                                      {/* Subtasks decomposition list */}
-                                      {step.tasks && step.tasks.length > 0 && (
-                                        <div style={{ marginTop: '0.45rem', paddingTop: '0.45rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                                          <div style={{ fontSize: '0.65rem', fontFamily: 'var(--font-mono)', color: 'var(--accent)', fontWeight: 'bold', marginBottom: '0.3rem' }}>
-                                            SUBTASK DECOMPOSITION PLAN:
-                                          </div>
-                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                            {step.tasks.map((t, tIdx) => (
-                                              <div
-                                                key={t.task_id || tIdx}
-                                                style={{
-                                                  padding: '0.35rem 0.5rem',
-                                                  background: 'var(--panel)',
-                                                  border: '1px solid rgba(255,255,255,0.08)',
-                                                  fontSize: '0.70rem',
-                                                  fontFamily: 'var(--font-mono)',
-                                                  display: 'flex',
-                                                  alignItems: 'center',
-                                                  justifyContent: 'space-between',
-                                                  gap: '0.5rem'
-                                                }}
-                                              >
-                                                <span style={{ color: 'var(--heading)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                  {t.intent}
+                                const label = getManipToolLabel(step.tool, step.status);
+                                return (
+                                  <div key={stepKey} className={`timeline-item timeline-tool status-${step.status}`}>
+                                    <button
+                                      type="button"
+                                      className="timeline-row-btn"
+                                      onClick={() => toggleStepDetail(msg.id, stepKey)}
+                                    >
+                                      {step.status === 'running' ? (
+                                        <Loader2 size={14} className="step-spinner text-amber" />
+                                      ) : step.status === 'failed' || step.status === 'error' ? (
+                                        <AlertCircle size={14} className="text-red" />
+                                      ) : (
+                                        <Check size={14} className="text-emerald" />
+                                      )}
+                                      <span className="timeline-label">{label}</span>
+                                      <ChevronDown
+                                        size={13}
+                                        className={`accordion-chevron ${isOpen ? 'chevron-rotated' : ''}`}
+                                      />
+                                    </button>
+                                    {isOpen && (
+                                      <div className="timeline-dropdown-body">
+                                        {step.args && Object.keys(step.args).length > 0 && (
+                                          <div className="step-card-args">
+                                            {Object.entries(step.args).map(([k, v]) => (
+                                              <span key={k} className="arg-pill">
+                                                <span className="arg-key">{k}:</span>
+                                                <span className="arg-val">
+                                                  {typeof v === 'object' ? JSON.stringify(v) : String(v)}
                                                 </span>
-                                                <span style={{ fontSize: '0.62rem', color: 'var(--accent-2)', padding: '0.1rem 0.35rem', background: 'rgba(0,240,255,0.08)', flexShrink: 0 }}>
-                                                  {t.operation || 'SET_STYLE'}
-                                                </span>
-                                              </div>
+                                              </span>
                                             ))}
                                           </div>
-                                        </div>
-                                      )}
-
-                                      {/* Step arguments / params */}
-                                      {step.args && Object.keys(step.args).length > 0 && (
-                                        <div className="step-param-grid" style={{ marginTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '0.35rem' }}>
-                                          {Object.entries(step.args).map(([k, v]) => (
-                                            <React.Fragment key={k}>
-                                              <span className="step-param-key">{k}:</span>
-                                              <span className="step-param-val">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
-                                            </React.Fragment>
-                                          ))}
-                                        </div>
-                                      )}
-
-                                      {/* Step output / Verification metrics */}
-                                      {step.output && typeof step.output === 'object' && (
-                                        <div style={{ marginTop: '0.4rem', paddingTop: '0.35rem', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '0.70rem', fontFamily: 'var(--font-mono)', color: 'var(--text-dim)' }}>
-                                          {step.output.verdict && (
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
-                                              <span>Verdict:</span>
-                                              <strong style={{ color: step.output.verdict === 'PASSED' ? '#10B981' : '#EF4444' }}>
-                                                {step.output.verdict}
-                                              </strong>
-                                              {step.output.structural_delta_precision !== undefined && (
-                                                <span>(Precision: {Math.round(step.output.structural_delta_precision * 100)}%)</span>
-                                              )}
-                                            </div>
-                                          )}
-                                          {step.output.collisions && (
-                                            <div>Collisions: {step.output.collisions.length} detected</div>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
+                                        )}
+                                        {step.summary && (
+                                          <div className="step-card-obs">
+                                            <span className="obs-tag">{step.status === 'failed' ? 'Error:' : 'Result:'}</span>
+                                            <span className="obs-text">{step.summary}</span>
+                                          </div>
+                                        )}
+                                        {step.output && (
+                                          <pre className="timeline-raw-output">
+                                            {typeof step.output === 'string' ? step.output : JSON.stringify(step.output, null, 2)}
+                                          </pre>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
 
-                        {/* 2. Checkpoint Card */}
-                        {msg.checkpointId && msg.manipResult ? (
-                          <div className={`checkpoint-card minimal-agent-card ${msg.decisionStatus ? `status-${msg.decisionStatus}` : ''}`}>
-                            {/* Card Header Strip */}
-                            <div className="checkpoint-header">
-                              <div className="checkpoint-title-group">
-                                <Bookmark size={12} className="checkpoint-bookmark-icon" />
-                                <span>Checkpoint #{msg.checkpointId}</span>
-                                {msg.decisionStatus === 'accepted' && (
-                                  <span className="checkpoint-badge badge-accepted">
-                                    <Check size={10} /> Accepted
-                                  </span>
-                                )}
-                                {msg.decisionStatus === 'rejected' && (
-                                  <span className="checkpoint-badge badge-rejected">
-                                    <X size={10} /> Rejected
-                                  </span>
-                                )}
-                                {(!msg.decisionStatus || msg.decisionStatus === 'pending') && (
-                                  <span className="checkpoint-badge badge-pending">
-                                    <Sparkles size={10} /> Modified
-                                  </span>
-                                )}
-                              </div>
-                              <span className="checkpoint-time">{msg.timestamp}</span>
-                            </div>
-
-                            {/* Minimal Body */}
-                            <div className="checkpoint-body minimal-body">
-                              <div className="minimal-summary-row">
-                                <div className="minimal-action-text">
-                                  <strong>{getMinimalActionSummary(msg.manipResult)}</strong>
-                                  {msg.manipResult.target_element_id && (
-                                    <span className="minimal-target-tag">
-                                      {msg.manipResult.target_element_id} &bull; Page {(msg.manipResult.page_idx ?? 0) + 1}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Action Row: Accept / Reject / Compare / Details Dropdown */}
-                              <div className="checkpoint-actions minimal-actions">
-                                {(!msg.decisionStatus || msg.decisionStatus === 'pending') ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="checkpoint-accept-btn"
-                                      onClick={() => handleAcceptMutation(msg.id)}
-                                      title="Accept changes and remove highlight spotlight"
-                                    >
-                                      <Check size={12} />
-                                      <span>Accept</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      className="checkpoint-reject-btn"
-                                      onClick={() => handleRejectMutation(msg.id)}
-                                      title="Reject changes and rollback to previous checkpoint"
-                                    >
-                                      <X size={12} />
-                                      <span>Reject</span>
-                                    </button>
-                                  </>
-                                ) : msg.decisionStatus === 'accepted' ? (
-                                  <div className="checkpoint-accepted-notice">
-                                    <CheckCircle size={13} style={{ color: '#10B981' }} />
-                                    <span>Accepted &bull; Spotlight Hidden</span>
-                                  </div>
-                                ) : (
-                                  <div className="checkpoint-rejected-notice">
-                                    <AlertTriangle size={13} style={{ color: '#EF4444' }} />
-                                    <span>Rejected &bull; State Reverted</span>
-                                  </div>
-                                )}
-
-                                <button
-                                  type="button"
-                                  className="checkpoint-compare-btn"
-                                  onClick={() => {
-                                    setLastMutationResult(msg.manipResult);
-                                    setShowComparisonModal(true);
-                                  }}
-                                  title="View Before vs After region comparison"
-                                >
-                                  <Split size={11} />
-                                  <span>Compare</span>
-                                </button>
-
-                                {msg.decisionStatus === 'accepted' && (
-                                  <button
-                                    type="button"
-                                    className="checkpoint-revert-btn"
-                                    onClick={handleUndo}
-                                    title="Revert document state to this checkpoint"
-                                  >
-                                    <Undo2 size={11} />
-                                    <span>Revert</span>
-                                  </button>
-                                )}
-
-                                {/* Collapsible Details Toggle */}
-                                <button
-                                  type="button"
-                                  className={`checkpoint-details-toggle ${expandedDetails[msg.id] ? 'active' : ''}`}
-                                  onClick={() => toggleDetails(msg.id)}
-                                  title="Toggle detailed execution delta & reasoning"
-                                >
-                                  <span>Details</span>
-                                  {expandedDetails[msg.id] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                                </button>
-                              </div>
-
-                              {/* Collapsible Details Dropdown */}
-                              {expandedDetails[msg.id] && (
-                                <div className="checkpoint-expanded-details">
-                                  {/* Directive */}
-                                  <div className="details-section">
-                                    <div className="details-label">Natural Language Directive:</div>
-                                    <div className="details-value font-mono">{msg.checkpointLabel || msg.text}</div>
-                                  </div>
-
-                                  {/* Reasoning */}
-                                  {msg.manipResult.reasoning && (
-                                    <div className="details-section">
-                                      <div className="details-label">Cognitive Verification Trace:</div>
-                                      <div className="details-value">{msg.manipResult.reasoning}</div>
-                                    </div>
-                                  )}
-
-                                  {/* State Diff Table */}
-                                  {msg.manipResult.state_diff && (
-                                    <div className="details-section">
-                                      <div className="details-label">Property State Delta:</div>
-                                      <table className="state-diff-table">
-                                        <thead>
-                                          <tr>
-                                            <th>Attribute</th>
-                                            <th>Before</th>
-                                            <th></th>
-                                            <th>After</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {Object.entries(msg.manipResult.state_diff.after || {}).map(([prop, newVal]) => {
-                                            const oldVal = msg.manipResult.state_diff.before?.[prop] ?? 'default';
-                                            return (
-                                              <tr key={prop}>
-                                                <td style={{ color: 'var(--text-dim)' }}>{prop}</td>
-                                                <td className="diff-val-old">{String(oldVal)}</td>
-                                                <td className="diff-arrow">&rarr;</td>
-                                                <td className="diff-val-new">{String(newVal)}</td>
-                                              </tr>
-                                            );
-                                          })}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
-
-                                  {/* Technical Telemetry */}
-                                  <div className="details-telemetry">
-                                    <span>Decision: <strong style={{ color: '#10B981' }}>{msg.manipResult.decision || 'EXECUTE'}</strong></span>
-                                    <span>Confidence: {Math.round((msg.manipResult.confidence || 0.95) * 100)}%</span>
-                                    <span>Latency: {msg.manipResult.latency_ms || 12}ms</span>
-                                    {msg.manipResult.target_bbox && (
-                                      <span>BBox: [{msg.manipResult.target_bbox.map((v) => Math.round(v)).join(', ')}]</span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ) : (
-                          /* Standard conversational message */
-                          <div style={{ fontSize: '0.80rem', lineHeight: '1.45', color: 'var(--heading)' }}>
+                        {/* 2. Assistant Response Text */}
+                        {msg.text && (
+                          <div className="assistant-answer-text" style={{ fontSize: '0.84rem', lineHeight: '1.55', color: 'var(--heading)', whiteSpace: 'pre-wrap' }}>
                             {msg.text}
                           </div>
                         )}
@@ -2372,22 +2196,59 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder={
-                    selectedPassage
-                      ? `Targeting element on Page ${selectedPassage.pageIdx + 1}. Enter instruction...`
-                      : 'Enter instruction (e.g. Make heading 18pt bold and color #059669)...'
+                    isLoading
+                      ? 'Type to steer the agent mid-run, or click Stop...'
+                      : selectedPassage
+                        ? `Targeting element on Page ${selectedPassage.pageIdx + 1}. Enter instruction...`
+                        : 'Enter instruction (e.g. Make heading 18pt bold and color #059669)...'
                   }
-                  disabled={isLoading || !docSummary}
+                  disabled={!docSummary}
                   style={{ flex: 1 }}
                 />
 
-                <button
-                  type="submit"
-                  className="neo-btn-primary"
-                  disabled={isLoading || !inputText.trim() || !docSummary}
-                  style={{ padding: '0.6rem 0.85rem', height: '100%' }}
-                >
-                  {isLoading ? <Loader2 size={14} className="step-spinner" /> : <Send size={14} />}
-                </button>
+                {isLoading ? (
+                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                    {inputText.trim() && (
+                      <button
+                        type="submit"
+                        className="neo-btn-primary"
+                        title="Steer agent with updated instruction"
+                        style={{ padding: '0.55rem 0.7rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                      >
+                        <CornerDownRight size={13} />
+                        <span style={{ fontSize: '0.72rem' }}>Steer</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleStopStream}
+                      title="Stop current execution"
+                      style={{
+                        padding: '0.55rem 0.7rem',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        color: '#DC2626',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Square size={12} fill="currentColor" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="submit"
+                    className="neo-btn-primary"
+                    disabled={!inputText.trim() || !docSummary}
+                    style={{ padding: '0.6rem 0.85rem', height: '100%' }}
+                  >
+                    <Send size={14} />
+                  </button>
+                )}
               </div>
             </form>
           </div>

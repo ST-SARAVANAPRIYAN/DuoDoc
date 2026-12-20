@@ -82,6 +82,33 @@ class ShowGroundingTracesTool(BaseDocumentTool):
             if not el_id:
                 continue
 
+            # Support full-page traces (e.g. element_id="page_2" or full_page=true)
+            import re
+            page_match = re.match(r"^page_(\d+)$", el_id, re.IGNORECASE)
+            if page_match or (isinstance(item, dict) and item.get("full_page")):
+                p_num = int(page_match.group(1)) if page_match else int(page_hint or 1)
+                p_idx = p_num - 1
+                if 0 <= p_idx < len(doc.pages):
+                    pg = doc.pages[p_idx]
+                    preview = " ".join((e.text or "").strip() for e in pg.elements[:4] if e.text)[:240]
+                    resolved_traces.append({
+                        "element_id": f"page_{p_num}",
+                        "page_idx": p_idx,
+                        "page_number": p_num,
+                        "bbox": [0.0, 0.0, float(pg.width or 612.0), float(pg.height or 792.0)],
+                        "type": "page",
+                        "text": preview or f"Full Page {p_num}",
+                        "font_family": "Document Page",
+                        "font_size": 12,
+                        "bold": False,
+                        "alignment": "left",
+                        "reason": reason or f"Full Page {p_num} scan.",
+                        "structural_score": 90.0,
+                        "visual_layout_score": 94.0,
+                        "joint_confidence": 92.0,
+                    })
+                    continue
+
             found = None
             if page_hint is not None:
                 p_idx = int(page_hint) - 1
@@ -98,14 +125,61 @@ class ShowGroundingTracesTool(BaseDocumentTool):
                 continue
 
             p_idx, el = found
-            bbox = el.metadata.get("composite_bbox") or el.bbox
+            bbox = list(el.metadata.get("composite_bbox") or el.bbox or [0, 0, 100, 50])
+            trace_text = (el.text or "").strip()
+
+            # Expand headings to full section (heading + contiguous body paragraphs) and tables to all rows
+            pg_elems = sorted(doc.pages[p_idx].elements, key=lambda e: (e.bbox[1], e.bbox[0]) if e.bbox else (0, 0))
+            if el.type == "heading" and not el.metadata.get("composite_bbox"):
+                try:
+                    h_i = pg_elems.index(el)
+                    sec_nodes = [el]
+                    for nxt in pg_elems[h_i + 1:]:
+                        if nxt.type == "heading":
+                            break
+                        if nxt.type in ("paragraph", "list_item", "text") and (nxt.bbox[1] - sec_nodes[-1].bbox[3] <= 40.0):
+                            sec_nodes.append(nxt)
+                        elif len(sec_nodes) > 1:
+                            break
+                        if len(sec_nodes) >= 6:
+                            break
+                    if len(sec_nodes) > 1:
+                        bbox = [
+                            min(n.bbox[0] for n in sec_nodes),
+                            min(n.bbox[1] for n in sec_nodes),
+                            max(n.bbox[2] for n in sec_nodes),
+                            max(n.bbox[3] for n in sec_nodes),
+                        ]
+                        trace_text = " — ".join((n.text or "").strip() for n in sec_nodes[:3] if n.text)
+                except ValueError:
+                    pass
+            elif el.type in ("table", "table_row"):
+                try:
+                    t_i = pg_elems.index(el)
+                    tbl_nodes = [el]
+                    for nxt in pg_elems[t_i + 1:]:
+                        if nxt.type in ("table", "table_row") and (nxt.bbox[1] - tbl_nodes[-1].bbox[3] <= 24.0):
+                            tbl_nodes.append(nxt)
+                        else:
+                            break
+                    if len(tbl_nodes) > 1:
+                        bbox = [
+                            min(n.bbox[0] for n in tbl_nodes),
+                            min(n.bbox[1] for n in tbl_nodes),
+                            max(n.bbox[2] for n in tbl_nodes),
+                            max(n.bbox[3] for n in tbl_nodes),
+                        ]
+                        trace_text = " | ".join((n.text or "").strip() for n in tbl_nodes[:4] if n.text)
+                except ValueError:
+                    pass
+
             resolved_traces.append({
                 "element_id": el.id,
                 "page_idx": p_idx,
                 "page_number": p_idx + 1,
-                "bbox": list(bbox) if bbox else [0, 0, 100, 50],
+                "bbox": bbox,
                 "type": el.type,
-                "text": (el.text or "").strip(),
+                "text": trace_text,
                 "font_family": getattr(el.style, "font_family", "Inter"),
                 "font_size": getattr(el.style, "font_size", 12),
                 "bold": bool(getattr(el.style, "bold", False)),
@@ -138,6 +212,8 @@ class ShowGroundingTracesTool(BaseDocumentTool):
         for tr in resolved_traces:
             merged = False
             for idx, ex in enumerate(deduped_traces):
+                if ex["type"] == "page" or tr["type"] == "page":
+                    continue
                 if ex["page_idx"] == tr["page_idx"] and _overlap_ratio(ex["bbox"], tr["bbox"]) >= 0.70:
                     # Keep the image node as primary, and enrich its text with the caption if available
                     if tr["type"] == "image" and ex["type"] != "image":
