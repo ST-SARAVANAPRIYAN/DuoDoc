@@ -8486,3 +8486,91 @@ body[data-theme='sakura'] .toolbar-segmented-btn.active {
 [data-theme="dark"] .split-resize-handle {
   border-left-color: #334155;
 }
+
+/* ============================================================================
+ * TipTap Live Paper Editor (1:1 Python UnifiedDocument AST Sync)
+ * ============================================================================ */
+.tiptap-workspace-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.5rem 1.25rem;
+  background: #f1ede6;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.tiptap-paper-sheet {
+  width: 100%;
+  max-width: 816px;
+  min-height: 920px;
+  background: #ffffff;
+  color: #111827;
+  padding: 48px 56px;
+  border-radius: 6px;
+  border: 1px solid #e2ddd3;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+}
+
+.tiptap-paper-editor {
+  outline: none;
+  font-family: 'Times New Roman', Georgia, serif;
+  font-size: 12pt;
+  line-height: 1.45;
+  color: #111827;
+}
+
+.tiptap-paper-editor p {
+  margin: 0 0 0.65rem 0;
+}
+
+.tiptap-paper-editor h1,
+.tiptap-paper-editor h2,
+.tiptap-paper-editor h3,
+.tiptap-paper-editor h4 {
+  margin: 0.9rem 0 0.45rem 0;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.tiptap-paper-editor ul,
+.tiptap-paper-editor ol {
+  margin: 0.35rem 0 0.75rem 1.5rem;
+  padding-left: 0.75rem;
+}
+
+.tiptap-paper-editor ul {
+  list-style-type: disc;
+}
+
+.tiptap-paper-editor ol {
+  list-style-type: decimal;
+}
+
+.tiptap-paper-editor table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.85rem 0;
+  font-size: 10.5pt;
+}
+
+.tiptap-paper-editor th,
+.tiptap-paper-editor td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.tiptap-paper-editor th {
+  background: #f8fafc;
+  font-weight: 700;
+}
+
+.tiptap-ast-highlight {
+  outline: 2px solid #d97706;
+  background: rgba(251, 191, 36, 0.14);
+  border-radius: 3px;
+  transition: background 0.3s ease;
+}

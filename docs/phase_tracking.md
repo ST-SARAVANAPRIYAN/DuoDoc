@@ -2264,3 +2264,16 @@
     - Upgraded `SearchDocumentTool` (`src/agent/tools/search_tool.py`) with morphological stemming (`_stem_token`) and match-centered 220-char snippets (`_extract_match_snippet`).
     - Upgraded `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`) with `max_iterations=25`, duplicate read-call loop guard, concurrent execution for read-only tool batches via `ThreadPoolExecutor`, and a clean `tools=None` final summary fallback.
     - Verified: `npm run build` (`327ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `2.47s`).
+
+---
+
+## Phase 49 (`tiptap` branch): Native TipTap Rich-Text Editor Integration
+- **Status:** Completed & Verified
+- **Summary of Changes:**
+  - Created `tiptap` branch and installed MIT-licensed `@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, and formatting/table/image extensions in `frontend/package.json`.
+  - Created `frontend/src/components/TipTapDocumentEditor.jsx` with `unifiedDocToTipTapJson()` mapping `UnifiedDocument` AST nodes (`heading`, `paragraph`, `list_item`, `table_row`, `image`, inline marks, `target_text` spans, `lineHeight`, `textIndent`, and `data-element-id` / `data-page-idx` attributes) 1:1 with ProseMirror.
+  - Wired `TipTapDocumentEditor` as the default `editorEngine` (`'tiptap'`) in `frontend/src/views/ManipulationView.jsx` alongside `Classic Canvas` and `ONLYOFFICE`, syncing `fetchDocument()` after AI mutations, ribbon edits, and Undo/Redo.
+  - Added paper-sheet styling and `.tiptap-ast-highlight` in `frontend/src/index.css`.
+- **Verification:**
+  - `npm run build` in `frontend/`: Built cleanly in `270ms`.
+  - `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py`: **40 passed** in `4.73s`.

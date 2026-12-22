@@ -48,15 +48,17 @@ import {
 import { getDocuments, createBlankDocument } from '../api/libraryApi';
 import ScrollableDocumentViewer from '../components/ScrollableDocumentViewer';
 import OnlyOfficeDocumentViewer from '../components/OnlyOfficeDocumentViewer';
+import TipTapDocumentEditor from '../components/TipTapDocumentEditor';
 
 export default function ManipulationView({ activeEngine, selectedDocument, onBackToLibrary }) {
   // Document State
   const [docSummary, setDocSummary] = useState(null);
   const [origPages, setOrigPages] = useState([]); // original unmodified pages backup
 
-  // Editor Engine: 'onlyoffice' (Native WebAssembly Word Processor) | 'canvas' (Legacy PIL)
-  const [editorEngine, setEditorEngine] = useState('onlyoffice');
+  // Editor Engine: 'tiptap' (Native 1:1 AST Editor) | 'canvas' (Classic Raster) | 'onlyoffice'
+  const [editorEngine, setEditorEngine] = useState('tiptap');
   const onlyOfficeRef = useRef(null);
+  const tipTapRef = useRef(null);
 
   // View & Inspection Modes
   const [viewMode, setViewMode] = useState('modified'); // 'modified' | 'original'
@@ -362,6 +364,13 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       setLastMutationResult(mutResult);
       setViewMode('modified');
       setHighlightChanges(true);
+      if (docSummary?.document_id) {
+        fetchDocument(docSummary.document_id)
+          .then((fresh) => {
+            if (fresh) setDocSummary(fresh);
+          })
+          .catch(() => {});
+      }
     }
 
     // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
@@ -665,6 +674,9 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       if (res.success) {
         setUndoCount(res.undo_count);
         setRedoCount(res.redo_count);
+        if (docSummary?.document_id) {
+          fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+        }
 
         if (res.re_rendered_image_url) {
           setDocSummary((prev) => {
@@ -717,6 +729,9 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       if (res.success) {
         setUndoCount(res.undo_count);
         setRedoCount(res.redo_count);
+        if (docSummary?.document_id) {
+          fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+        }
 
         if (res.re_rendered_image_url) {
           setDocSummary((prev) => {
@@ -913,6 +928,9 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       setLastMutationResult(mutResult);
       setViewMode('modified');
       setHighlightChanges(true);
+      if (docSummary?.document_id) {
+        fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+      }
 
       // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
       if (editorEngine === 'onlyoffice' && onlyOfficeRef.current) {
@@ -1648,8 +1666,8 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                 )}
               </div>
 
-              {/* ONLYOFFICE Document Info Badge */}
-              {editorEngine === 'onlyoffice' && docSummary && (
+              {/* Document Info Badge (TipTap & ONLYOFFICE) */}
+              {(editorEngine === 'tiptap' || editorEngine === 'onlyoffice') && docSummary && (
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem', color: 'var(--text-dim)', paddingLeft: '0.5rem' }}>
                   <FileText size={12} color="#38BDF8" />
                   <span style={{ fontWeight: 500, color: 'var(--text-normal)' }}>{docSummary.filename}</span>
@@ -1705,7 +1723,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
               )}
             </div>
 
-            {/* Editor Engine Switcher: ONLYOFFICE vs Classic Canvas */}
+            {/* Editor Engine Switcher: TipTap Live vs Classic Canvas vs ONLYOFFICE */}
             <div className="toolbar-controls-group" style={{ marginLeft: 'auto' }}>
               <div style={{ display: 'inline-flex', background: 'rgba(0,0,0,0.3)', padding: '2px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
                 <button
@@ -1714,16 +1732,16 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                     fontSize: '0.68rem',
                     padding: '2px 8px',
                     borderRadius: '3px',
-                    background: editorEngine === 'onlyoffice' ? 'var(--primary)' : 'transparent',
-                    color: editorEngine === 'onlyoffice' ? 'white' : 'var(--text-dim)',
+                    background: editorEngine === 'tiptap' ? 'var(--primary)' : 'transparent',
+                    color: editorEngine === 'tiptap' ? 'white' : 'var(--text-dim)',
                     border: 'none',
                     cursor: 'pointer',
                     fontWeight: 600,
                   }}
-                  onClick={() => setEditorEngine('onlyoffice')}
-                  title="Switch to Native ONLYOFFICE WebAssembly Word Processor (Zero Lag)"
+                  onClick={() => setEditorEngine('tiptap')}
+                  title="Native TipTap Editor (1:1 Python AST Sync, Zero Docker)"
                 >
-                  ⚡ ONLYOFFICE Native
+                  TipTap Live
                 </button>
                 <button
                   type="button"
@@ -1738,16 +1756,57 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                     fontWeight: 600,
                   }}
                   onClick={() => setEditorEngine('canvas')}
-                  title="Switch to Legacy Static Canvas Rasterizer"
+                  title="LibreOffice + PyMuPDF Exact Page Preview"
                 >
                   Classic Canvas
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    fontSize: '0.68rem',
+                    padding: '2px 8px',
+                    borderRadius: '3px',
+                    background: editorEngine === 'onlyoffice' ? 'var(--primary)' : 'transparent',
+                    color: editorEngine === 'onlyoffice' ? 'white' : 'var(--text-dim)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                  }}
+                  onClick={() => setEditorEngine('onlyoffice')}
+                  title="Legacy ONLYOFFICE Docker Editor"
+                >
+                  ONLYOFFICE
                 </button>
               </div>
             </div>
           </div>
 
           {/* Document Workspace Center View */}
-          {editorEngine === 'onlyoffice' && docSummary ? (
+          {editorEngine === 'tiptap' && docSummary ? (
+            <TipTapDocumentEditor
+              ref={tipTapRef}
+              docSummary={docSummary}
+              activeTargetId={lastMutationResult?.target_element_id}
+              highlightChanges={highlightChanges}
+              onSelectionChange={(sel) => {
+                if (!sel) {
+                  setSelectedPassage(null);
+                  return;
+                }
+                const displayText = sel.selectedText
+                  ? (sel.selectedText.length > 45 ? `${sel.selectedText.slice(0, 45)}...` : sel.selectedText)
+                  : (sel.fullParaText ? (sel.fullParaText.length > 45 ? `${sel.fullParaText.slice(0, 45)}...` : sel.fullParaText) : sel.elementId);
+                setSelectedPassage({
+                  elementId: sel.elementId,
+                  type: sel.type || 'paragraph',
+                  text: displayText,
+                  selectedText: sel.selectedText || null,
+                  fullParaText: sel.fullParaText || null,
+                  pageIdx: sel.pageIdx ?? 0,
+                });
+              }}
+            />
+          ) : editorEngine === 'onlyoffice' && docSummary ? (
             <OnlyOfficeDocumentViewer
               ref={onlyOfficeRef}
               documentId={docSummary?.document_id}
