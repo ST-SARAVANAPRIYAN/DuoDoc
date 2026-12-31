@@ -421,7 +421,7 @@ def create_blank_document(
         id="heading_0_0",
         type="heading",
         page=0,
-        bbox=[114.0, 72.0, 686.0, 110.0],
+        bbox=[54.0, 72.0, 541.0, 110.0],
         text=doc_title,
         style=ElementStyle(font_size=24, font_family="LiberationSerif", bold=True, alignment="center")
     )
@@ -429,22 +429,22 @@ def create_blank_document(
         id="paragraph_0_1",
         type="paragraph",
         page=0,
-        bbox=[114.0, 140.0, 686.0, 180.0],
+        bbox=[54.0, 130.0, 541.0, 162.0],
         text="Start typing your document or instruct the AI assistant to write and format content.",
         style=ElementStyle(font_size=12, font_family="LiberationSerif", alignment="left")
     )
 
     page0 = DocumentPage(
         page_id=0,
-        width=800.0,
-        height=1000.0,
+        width=595.0,
+        height=842.0,
         elements=[title_elem, para_elem],
         image_path=img_path
     )
     new_doc = UnifiedDocument(
         document_id=raw_id,
         pages=[page0],
-        metadata={"filename": filename}
+        metadata={"filename": filename, "render_mode": "office"}
     )
 
     # Render initial blank canvas bitmap

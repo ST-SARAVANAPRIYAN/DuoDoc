@@ -52,6 +52,8 @@ class ApplyStyleTool(BaseDocumentTool):
                         "letter_spacing": {"type": "number"},
                         "indent": {"type": "number"},
                         "indent_first_line": {"type": "number"},
+                        "space_before": {"type": "number"},
+                        "space_after": {"type": "number"},
                         "highlight": {"type": "boolean"},
                         "subscript": {"type": "boolean"},
                         "superscript": {"type": "boolean"},
@@ -139,6 +141,14 @@ class ApplyStyleTool(BaseDocumentTool):
                     spans.append({"text": target_text.strip(), "style": dict(normalized_updates)})
             else:
                 DocumentStateExecutor._apply_props_to_element(elem, normalized_updates)
+
+            if "space_before" in normalized_updates or "space_after" in normalized_updates:
+                if elem.metadata is None:
+                    elem.metadata = {}
+                if "space_before" in normalized_updates:
+                    elem.metadata["space_before"] = float(normalized_updates["space_before"])
+                if "space_after" in normalized_updates:
+                    elem.metadata["space_after"] = float(normalized_updates["space_after"])
 
             after_style = {
                 "font_family": elem.style.font_family,

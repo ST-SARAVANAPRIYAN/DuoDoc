@@ -185,6 +185,42 @@ class VerifyMutationTool(BaseDocumentTool):
         # Verify that all elements in intended_ids were checked
         sdp_score = 1.0 if all_passed else max(0.0, 1.0 - (len([c for c in verification_checks if c.get("status") == "FAILED"]) / max(1, len(verification_checks))))
 
+        # 3. Collect surrounding page context & optional re-rendered visual preview for VLM inspection
+        surrounding_context: List[Dict[str, Any]] = []
+        visual_preview = None
+        target_p = page_idx if 0 <= page_idx < len(doc.pages) else 0
+        if doc.pages:
+            page_elems = doc.pages[target_p].elements
+            hit_indices = [idx for idx, el in enumerate(page_elems) if el.id in intended_set]
+            if hit_indices:
+                lo = max(0, min(hit_indices) - 2)
+                hi = min(len(page_elems), max(hit_indices) + 3)
+                for el in page_elems[lo:hi]:
+                    surrounding_context.append({
+                        "element_id": el.id,
+                        "is_target": el.id in intended_set,
+                        "text": (el.text or "").strip()[:120],
+                        "font_size": el.style.font_size if el.style else None,
+                        "bold": el.style.bold if el.style else None,
+                        "italic": el.style.italic if el.style else None,
+                        "alignment": el.style.alignment if el.style else None,
+                    })
+            if kwargs.get("include_image"):
+                try:
+                    from render.canvas import render_canvas
+                    rendered = render_canvas(
+                        doc,
+                        page_id=target_p,
+                        highlight_elem_id=intended_ids,
+                        draw_border=False,
+                    )
+                    if rendered.width > 1024:
+                        ratio = 1024.0 / rendered.width
+                        rendered = rendered.resize((1024, int(rendered.height * ratio)))
+                    visual_preview = rendered
+                except Exception:
+                    visual_preview = None
+
         summary_msg = (
             f"Closed-Loop Critic Verdict: PASSED. All {len(intended_ids)} target element(s) verified with Structural Delta Precision = {sdp_score:.2f}."
             if all_passed else
@@ -197,12 +233,14 @@ class VerifyMutationTool(BaseDocumentTool):
                 "verdict": "PASSED" if all_passed else "FAILED",
                 "structural_delta_precision": sdp_score,
                 "audited_elements": intended_ids,
-                "checks": verification_checks
+                "checks": verification_checks,
+                "surrounding_context": surrounding_context,
             },
             message=summary_msg,
             metadata={
                 "all_passed": all_passed,
                 "sdp_score": sdp_score,
-                "failed_checks": [c for c in verification_checks if c.get("status") == "FAILED"]
+                "failed_checks": [c for c in verification_checks if c.get("status") == "FAILED"],
+                **({"cropped_image": visual_preview} if visual_preview is not None else {}),
             }
         )

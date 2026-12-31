@@ -30,16 +30,18 @@ READ_ONLY_TOOLS = frozenset({
 })
 
 MANIPULATION_SYSTEM_PROMPT = (
-    "You are a Multimodal Document Manipulation Agent.\n"
+    "You are a Multimodal Document Manipulation Agent using Dual Representation (Structural AST + Visual Page Inspection).\n"
     "You have inspection tools (`get_document_outline`, `inspect_page`, `search_document`, `read_section`, `locate_element`) "
     "and edit tools (`apply_style`, `replace_text`, `find_and_replace`, `clear_formatting`, `insert_content`, "
     "`delete_element`, `format_list`, `set_block_type`, `edit_table_cell`, `verify_mutation`).\n\n"
     "RULES:\n"
-    "1. First locate the exact target element_id(s) across the document using the outline, `search_document`, or `inspect_page`.\n"
-    "2. Execute the minimal, accurate edit tool(s) (`apply_style`, `replace_text`, `find_and_replace`, `clear_formatting`, etc.).\n"
-    "3. For styling only a specific word/phrase inside a paragraph, pass `target_text` to `apply_style`.\n"
-    "4. Do NOT repeat the same search/read call. If a requested phrase is paraphrased or not found verbatim after 1-2 searches, apply edits for all matched targets and clearly state what could not be matched.\n"
-    "5. After edits succeed (or if no further edits apply), reply with a concise 1-2 sentence summary."
+    "1. First locate the exact target element_id(s) using the outline, `search_document`, or `read_section` (and `inspect_page` when visual layout, alignment, or figures matter).\n"
+    "2. Check surrounding sibling elements' formatting (font, size, alignment, key-value spacing) before editing so edits match neighboring structure.\n"
+    "3. Execute the minimal, accurate edit tool(s) (`apply_style`, `replace_text`, `find_and_replace`, `clear_formatting`, etc.).\n"
+    "4. For styling only a specific word/phrase inside a paragraph, pass `target_text` to `apply_style`.\n"
+    "5. Do NOT repeat the same search/read call. If a requested phrase is paraphrased or not found verbatim after 1-2 searches, apply edits for all matched targets and clearly state what could not be matched.\n"
+    "6. If the instruction is genuinely ambiguous even with conversation history, ask 1 brief clarifying question instead of guessing.\n"
+    "7. Carefully analyze every tool output and any errors; after edits succeed, call `verify_mutation` (with `intended_element_ids` and `page_idx`) to inspect the rendered page and surrounding context before writing your concise final summary."
 )
 
 
@@ -63,6 +65,7 @@ class ManipulationAgentHarness(DocumentAgentHarness):
         page_idx: int = 0,
         target_id: Optional[str] = None,
         target_text: Optional[str] = None,
+        history: Optional[List[Dict[str, str]]] = None,
         max_iterations: int = 25
     ) -> Generator[Dict[str, Any], None, None]:
         """Executes the Pi-style manipulation tool-calling loop and yields SSE events."""
@@ -80,6 +83,12 @@ class ManipulationAgentHarness(DocumentAgentHarness):
         tools = self.registry.get_all_schemas()
         messages: List[Dict[str, Any]] = [self.build_static_system_message(doc)]
 
+        for turn in (history or [])[-8:]:
+            role = turn.get("role")
+            content = (turn.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+
         focus_hint = ""
         if target_id or target_text:
             focus_hint = f"\n[User Selected Context: page={page_idx + 1}, element_id={target_id}, text={target_text!r}]"
@@ -91,6 +100,7 @@ class ManipulationAgentHarness(DocumentAgentHarness):
         applied_plans: List[Dict[str, Any]] = []
         affected_ids: List[str] = []
         all_thoughts: List[str] = []
+        logged_steps: List[Dict[str, Any]] = []
         final_answer = ""
         seen_read_calls: set = set()
         duplicate_hits = 0
@@ -145,6 +155,7 @@ class ManipulationAgentHarness(DocumentAgentHarness):
             results_map: Dict[int, ToolResult] = {}
             to_run: List[tuple] = []
 
+            turn_mutated_ids: List[str] = []
             for idx, (tc, fn_name, fn_args) in enumerate(parsed_calls):
                 sig = (fn_name, json.dumps(fn_args, sort_keys=True))
                 if fn_name in READ_ONLY_TOOLS and sig in seen_read_calls:
@@ -169,10 +180,22 @@ class ManipulationAgentHarness(DocumentAgentHarness):
                         results_map[idx] = fut.result()
             else:
                 for idx, fn_name, fn_args in to_run:
-                    results_map[idx] = self.registry.execute_tool(fn_name, doc=doc, **fn_args)
+                    call_kwargs = dict(fn_args)
+                    if fn_name == "verify_mutation" and supports_images:
+                        call_kwargs["include_image"] = True
+                    results_map[idx] = self.registry.execute_tool(fn_name, doc=doc, **call_kwargs)
 
+            turn_mutated_ids: List[str] = []
             for idx, (tc, fn_name, fn_args) in enumerate(parsed_calls):
                 tool_res = results_map[idx]
+                logged_steps.append({
+                    "iteration": iteration + 1,
+                    "tool": fn_name,
+                    "args": fn_args,
+                    "success": tool_res.success,
+                    "summary": tool_res.message,
+                    "output_preview": str(tool_res.output)[:400],
+                })
                 yield {
                     "type": "tool_result",
                     "tool": fn_name,
@@ -183,11 +206,29 @@ class ManipulationAgentHarness(DocumentAgentHarness):
 
                 meta = tool_res.metadata or {}
                 if tool_res.success:
-                    for plan in meta.get("applied_plans") or []:
+                    if fn_name not in READ_ONLY_TOOLS and fn_name not in ("verify_mutation", "inspect_geometry"):
+                        seen_read_calls.clear()
+                    plans = meta.get("applied_plans") or []
+                    if not plans and fn_name not in READ_ONLY_TOOLS and fn_name not in ("verify_mutation", "inspect_geometry", "compensate_reflow"):
+                        tid = meta.get("target_id") or fn_args.get("target_element_id")
+                        if tid:
+                            plans = [{"target_id": tid, "operation": fn_name.upper(), "property": "content", "value": True, "updates": fn_args}]
+                    for plan in plans:
                         applied_plans.append(plan)
-                    for aid in meta.get("affected_ids") or []:
+                        if plan.get("target_id") and plan["target_id"] not in affected_ids:
+                            affected_ids.append(plan["target_id"])
+                        if plan.get("target_id") and plan["target_id"] not in turn_mutated_ids:
+                            turn_mutated_ids.append(plan["target_id"])
+                    for aid in (
+                        meta.get("affected_ids")
+                        or meta.get("inserted_ids")
+                        or meta.get("deleted_ids")
+                        or ([meta["target_id"]] if meta.get("target_id") else [])
+                    ):
                         if aid not in affected_ids:
                             affected_ids.append(aid)
+                        if aid not in turn_mutated_ids:
+                            turn_mutated_ids.append(aid)
 
                 messages.append({
                     "role": "tool",
@@ -209,6 +250,9 @@ class ManipulationAgentHarness(DocumentAgentHarness):
                             {"type": "text", "text": f"[Visual view from {fn_name}]"}
                         ]
                     })
+
+            if turn_mutated_ids:
+                yield {"type": "page_mutation", "affected_ids": turn_mutated_ids}
 
             if duplicate_hits >= 3:
                 logger.info("Breaking manipulation loop after repeated duplicate read calls.")
@@ -243,6 +287,19 @@ class ManipulationAgentHarness(DocumentAgentHarness):
         clean_answer = final_answer.strip()
         if not clean_answer and not applied_plans:
             clean_answer = "Stopped before completing edits. Try refining your instruction or steering to a specific section."
+
+        from agent.trace_logger import log_agent_trace
+        log_agent_trace(
+            mode="manipulation",
+            document_id=doc.document_id,
+            model_id=model_id,
+            prompt=instruction,
+            thoughts="".join(all_thoughts).strip(),
+            steps=logged_steps,
+            final_answer=clean_answer,
+            latency_ms=latency,
+            extra={"applied_plans_count": len(applied_plans), "affected_ids": affected_ids},
+        )
 
         yield {
             "type": "done",

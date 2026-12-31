@@ -814,6 +814,7 @@ class DocumentManipulationAgent:
         target_id: Optional[str] = None,
         target_text: Optional[str] = None,
         properties: Optional[Dict[str, Any]] = None,
+        history: Optional[List[Dict[str, str]]] = None,
         engine: str = "qwopus-9b"
     ) -> Generator[Dict[str, Any], None, None]:
         """
@@ -833,7 +834,8 @@ class DocumentManipulationAgent:
                 page_idx=page_idx,
                 target_id=target_id,
                 target_text=target_text,
-                max_iterations=6
+                history=history,
+                max_iterations=25
             )
             return
 

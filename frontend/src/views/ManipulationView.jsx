@@ -7,7 +7,7 @@ import {
   Maximize2, ArrowLeft, RefreshCw, Layers, History, Undo2, Redo2,
   Split, HelpCircle, ChevronDown, ChevronUp, Compass, Search, Wrench,
   Bold, Italic, Underline, Strikethrough, AlignJustify, Plus, Minus, Info,
-  Subscript, Superscript, CaseSensitive, Eraser, PlusCircle, Brain, AlertCircle, Square, CornerDownRight
+  Subscript, Superscript, CaseSensitive, Eraser, PlusCircle, Brain, AlertCircle, Square, CornerDownRight, Save
 } from 'lucide-react';
 
 const MANIP_TOOL_LABELS = {
@@ -25,6 +25,11 @@ const MANIP_TOOL_LABELS = {
   format_list: { running: 'Formatting List...', done: 'List Format', failed: 'List Failed' },
   set_block_type: { running: 'Converting Block...', done: 'Block Type', failed: 'Convert Failed' },
   edit_table_cell: { running: 'Editing Table...', done: 'Edit Cell', failed: 'Edit Cell Failed' },
+  modify_table_structure: { running: 'Updating Table...', done: 'Table Structure', failed: 'Table Failed' },
+  manage_page: { running: 'Updating Pages...', done: 'Page Layout', failed: 'Page Failed' },
+  insert_chart: { running: 'Generating Chart...', done: 'Insert Chart', failed: 'Chart Failed' },
+  insert_rich_section: { running: 'Inserting Section...', done: 'Rich Section', failed: 'Section Failed' },
+  manage_headers_footers: { running: 'Updating Headers...', done: 'Header / Footer', failed: 'Header Failed' },
   inspect_geometry: { running: 'Auditing Layout...', done: 'Layout Audit', failed: 'Audit Failed' },
   compensate_reflow: { running: 'Reflowing...', done: 'Reflow', failed: 'Reflow Failed' },
   verify_mutation: { running: 'Verifying...', done: 'Verify', failed: 'Verify Failed' },
@@ -43,20 +48,26 @@ function getManipToolLabel(toolName, status) {
 }
 import {
   uploadDocument, fetchDocument, runManipulation, streamManipulation,
-  undoManipulation, redoManipulation, getCheckpoints, getExportUrl
+  undoManipulation, redoManipulation, getCheckpoints, getExportUrl, saveDocument
 } from '../api/client';
 import { getDocuments, createBlankDocument } from '../api/libraryApi';
 import ScrollableDocumentViewer from '../components/ScrollableDocumentViewer';
 import OnlyOfficeDocumentViewer from '../components/OnlyOfficeDocumentViewer';
 import TipTapDocumentEditor from '../components/TipTapDocumentEditor';
 
+const withCacheBuster = (url) => {
+  if (!url) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}t=${Date.now()}`;
+};
+
 export default function ManipulationView({ activeEngine, selectedDocument, onBackToLibrary }) {
   // Document State
   const [docSummary, setDocSummary] = useState(null);
   const [origPages, setOrigPages] = useState([]); // original unmodified pages backup
 
-  // Editor Engine: 'tiptap' (Native 1:1 AST Editor) | 'canvas' (Classic Raster) | 'onlyoffice'
-  const [editorEngine, setEditorEngine] = useState('tiptap');
+  // Editor Engine: 'canvas' (Exact LibreOffice/PyMuPDF Render) | 'tiptap' (Live Typing) | 'onlyoffice'
+  const [editorEngine, setEditorEngine] = useState('canvas');
   const onlyOfficeRef = useRef(null);
   const tipTapRef = useRef(null);
 
@@ -84,6 +95,10 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
   const [expandedDetails, setExpandedDetails] = useState({});
   const [expandedStepByMsg, setExpandedStepByMsg] = useState({});
   const [sidecarWidth, setSidecarWidth] = useState(390);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('idle');
+  const [showNewDocModal, setShowNewDocModal] = useState(false);
+  const [newDocTitle, setNewDocTitle] = useState('Untitled Document');
   const abortControllerRef = useRef(null);
   const steeringRef = useRef(false);
 
@@ -292,16 +307,41 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     }
   };
 
-  const handleCreateNewDoc = async () => {
+  const handleCreateNewDoc = () => {
+    setNewDocTitle('Untitled Document');
+    setShowNewDocModal(true);
+  };
+
+  const submitCreateNewDoc = async (e) => {
+    if (e) e.preventDefault();
+    const titleToUse = (newDocTitle || '').trim() || 'Untitled Document';
+    setShowNewDocModal(false);
     setIsLoading(true);
     setError(null);
     try {
-      const res = await createBlankDocument('Untitled Document');
+      const res = await createBlankDocument(titleToUse);
       await loadDocById(res.document_id);
       setShowLibraryModal(false);
     } catch (err) {
       setError('Failed to create new document: ' + err.message);
       setIsLoading(false);
+    }
+  };
+
+  const handleSaveDocument = async () => {
+    if (!docSummary?.document_id || isSaving) return;
+    setIsSaving(true);
+    setSaveStatus('saving');
+    setError(null);
+    try {
+      await saveDocument(docSummary.document_id);
+      setSaveStatus('saved');
+      setTimeout(() => setSaveStatus('idle'), 2500);
+    } catch (err) {
+      setSaveStatus('idle');
+      setError('Save failed: ' + err.message);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -361,13 +401,27 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       : null;
 
     if (hasMutations && mutResult) {
+      const effectivePageIdx = typeof res.page_idx === 'number' ? res.page_idx : targetPageIdx;
+      mutResult.page_idx = effectivePageIdx;
       setLastMutationResult(mutResult);
       setViewMode('modified');
       setHighlightChanges(true);
       if (docSummary?.document_id) {
+        const bustedUrl = withCacheBuster(res.re_rendered_image_url);
+        const pageUrlMap = res.re_rendered_pages || {};
         fetchDocument(docSummary.document_id)
           .then((fresh) => {
-            if (fresh) setDocSummary(fresh);
+            if (!fresh) return;
+            Object.entries(pageUrlMap).forEach(([pKey, pUrl]) => {
+              const pNum = Number(pKey);
+              if (fresh.pages?.[pNum] && pUrl) {
+                fresh.pages[pNum] = { ...fresh.pages[pNum], image_url: withCacheBuster(pUrl) };
+              }
+            });
+            if (bustedUrl && fresh.pages?.[effectivePageIdx] && !pageUrlMap[String(effectivePageIdx)]) {
+              fresh.pages[effectivePageIdx] = { ...fresh.pages[effectivePageIdx], image_url: bustedUrl };
+            }
+            setDocSummary(fresh);
           })
           .catch(() => {});
       }
@@ -439,7 +493,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           }
           updatedPages[targetPageIdx] = {
             ...updatedPages[targetPageIdx],
-            image_url: res.re_rendered_image_url,
+            image_url: withCacheBuster(res.re_rendered_image_url),
             elements: updatedElements,
           };
         }
@@ -540,6 +594,11 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
     setIsLoading(true);
     setError(null);
 
+    const recentHistory = messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text && !m.text.startsWith('Loaded "'))
+      .slice(-8)
+      .map((m) => ({ role: m.role, content: m.text }));
+
     try {
       await streamManipulation({
         documentId: docSummary.document_id,
@@ -547,6 +606,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
         instruction: promptToSend,
         targetId: (selectedPassage?.elementId && selectedPassage.elementId !== 'selection' && !selectedPassage.elementId.includes('undefined')) ? selectedPassage.elementId : null,
         targetText: selectedPassage?.selectedText || null,
+        history: recentHistory,
         engine: activeEngine || 'qwopus-9b',
         renderEngine: 'canvas',
         abortSignal: controller.signal,
@@ -615,6 +675,23 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             })
           );
         },
+        onPageUpdated: (pageEvt) => {
+          const pageUrlMap = pageEvt?.pages || {};
+          if (docSummary?.document_id) {
+            fetchDocument(docSummary.document_id)
+              .then((fresh) => {
+                if (!fresh) return;
+                Object.entries(pageUrlMap).forEach(([pKey, pUrl]) => {
+                  const pNum = Number(pKey);
+                  if (fresh.pages?.[pNum] && pUrl) {
+                    fresh.pages[pNum] = { ...fresh.pages[pNum], image_url: withCacheBuster(pUrl) };
+                  }
+                });
+                setDocSummary(fresh);
+              })
+              .catch(() => {});
+          }
+        },
         onDone: (res) => {
           if (abortControllerRef.current === controller) {
             abortControllerRef.current = null;
@@ -674,18 +751,27 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       if (res.success) {
         setUndoCount(res.undo_count);
         setRedoCount(res.redo_count);
+        const bustedUrl = withCacheBuster(res.re_rendered_image_url);
         if (docSummary?.document_id) {
-          fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+          fetchDocument(docSummary.document_id)
+            .then((fresh) => {
+              if (!fresh) return;
+              if (bustedUrl && fresh.pages?.[targetPage]) {
+                fresh.pages[targetPage] = { ...fresh.pages[targetPage], image_url: bustedUrl };
+              }
+              setDocSummary(fresh);
+            })
+            .catch(() => {});
         }
 
-        if (res.re_rendered_image_url) {
+        if (bustedUrl) {
           setDocSummary((prev) => {
             if (!prev || !prev.pages) return prev;
             const updatedPages = [...prev.pages];
             if (updatedPages[targetPage]) {
               updatedPages[targetPage] = {
                 ...updatedPages[targetPage],
-                image_url: res.re_rendered_image_url,
+                image_url: bustedUrl,
               };
             }
             return { ...prev, pages: updatedPages };
@@ -703,7 +789,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           {
             id: `undo-${Date.now()}`,
             role: 'system',
-            text: `↩️ **Rolled back to previous checkpoint.** (${res.undo_count} undo steps remaining)`,
+            text: `Rolled back to previous state (${res.undo_count} undo steps remaining).`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           }
         ]);
@@ -729,18 +815,27 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       if (res.success) {
         setUndoCount(res.undo_count);
         setRedoCount(res.redo_count);
+        const bustedUrl = withCacheBuster(res.re_rendered_image_url);
         if (docSummary?.document_id) {
-          fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+          fetchDocument(docSummary.document_id)
+            .then((fresh) => {
+              if (!fresh) return;
+              if (bustedUrl && fresh.pages?.[targetPage]) {
+                fresh.pages[targetPage] = { ...fresh.pages[targetPage], image_url: bustedUrl };
+              }
+              setDocSummary(fresh);
+            })
+            .catch(() => {});
         }
 
-        if (res.re_rendered_image_url) {
+        if (bustedUrl) {
           setDocSummary((prev) => {
             if (!prev || !prev.pages) return prev;
             const updatedPages = [...prev.pages];
             if (updatedPages[targetPage]) {
               updatedPages[targetPage] = {
                 ...updatedPages[targetPage],
-                image_url: res.re_rendered_image_url,
+                image_url: bustedUrl,
               };
             }
             return { ...prev, pages: updatedPages };
@@ -756,7 +851,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
           {
             id: `redo-${Date.now()}`,
             role: 'system',
-            text: `🔁 **Reapplied checkpoint.** (${res.redo_count} redo steps remaining)`,
+            text: `Reapplied undone change (${res.redo_count} redo steps remaining).`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           }
         ]);
@@ -857,38 +952,9 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
 
     const targetPageIdx = selectedPassage ? selectedPassage.pageIdx : 0;
     const targetId = selectedPassage ? selectedPassage.elementId : 'heading_0_0';
-    const checkpointId = checkpointsList.length + 1;
-    const checkpointLabel = `Ribbon: Set ${property} = ${value} on ${targetId}`;
 
-    const userMsg = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      text: `Ribbon Action: Set ${property} to ${value}`,
-      targetElement: selectedPassage
-        ? {
-            id: selectedPassage.elementId,
-            type: selectedPassage.type,
-            text: selectedPassage.text,
-            pageIdx: selectedPassage.pageIdx,
-          }
-        : { id: 'heading_0_0', type: 'heading', pageIdx: 0, text: 'Title' },
-      checkpointId,
-      checkpointLabel,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
     setError(null);
-
-    const newCheckpoint = {
-      id: checkpointId,
-      label: checkpointLabel,
-      prompt: checkpointLabel,
-      pageIdx: targetPageIdx,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-    setCheckpointsList((prev) => [...prev, newCheckpoint]);
 
     const targetSubText = selectedPassage?.selectedText || null;
     const instructionText = property === 'clear_style'
@@ -928,8 +994,18 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       setLastMutationResult(mutResult);
       setViewMode('modified');
       setHighlightChanges(true);
+
+      const bustedUrl = withCacheBuster(res.re_rendered_image_url);
       if (docSummary?.document_id) {
-        fetchDocument(docSummary.document_id).then((fresh) => fresh && setDocSummary(fresh)).catch(() => {});
+        fetchDocument(docSummary.document_id)
+          .then((fresh) => {
+            if (!fresh) return;
+            if (bustedUrl && fresh.pages?.[targetPageIdx]) {
+              fresh.pages[targetPageIdx] = { ...fresh.pages[targetPageIdx], image_url: bustedUrl };
+            }
+            setDocSummary(fresh);
+          })
+          .catch(() => {});
       }
 
       // Forward planned mutation directly to ONLYOFFICE OneScript Bridge if active
@@ -1024,7 +1100,7 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             });
             updatedPages[targetPageIdx] = {
               ...updatedPages[targetPageIdx],
-              image_url: res.re_rendered_image_url,
+              image_url: bustedUrl || res.re_rendered_image_url,
               elements: updatedElements,
             };
           }
@@ -1035,20 +1111,6 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
       if (targetBbox && viewerRef.current) {
         viewerRef.current.scrollToPageAndBbox(targetPageIdx, targetBbox);
       }
-
-      const assistantMsg = {
-        id: `asst-${Date.now()}`,
-        role: 'assistant',
-        status: res.success ? 'success' : 'failed',
-        decisionStatus: res.success ? 'pending' : null,
-        text: res.reasoning || (res.success ? `Ribbon formatted ${property} to ${value} cleanly.` : 'Execution failed.'),
-        checkpointId,
-        checkpointLabel,
-        manipResult: mutResult,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-
-      setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -1163,16 +1225,32 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
             </button>
 
             {docSummary && (
-              <a
-                href={getExportUrl(docSummary.document_id)}
-                download
-                className="neo-btn-primary"
-                style={{ textDecoration: 'none' }}
-                title="Download Modified Document"
-              >
-                <Download size={13} />
-                <span>Export .docx</span>
-              </a>
+              <>
+                <button
+                  type="button"
+                  className="neo-btn"
+                  onClick={handleSaveDocument}
+                  disabled={isSaving || isLoading}
+                  title="Save Document & Sync .docx (Ctrl+S)"
+                  style={{
+                    borderColor: saveStatus === 'saved' ? '#10B981' : undefined,
+                    color: saveStatus === 'saved' ? '#059669' : undefined,
+                  }}
+                >
+                  {saveStatus === 'saved' ? <Check size={13} /> : <Save size={13} />}
+                  <span>{isSaving ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Save'}</span>
+                </button>
+                <a
+                  href={getExportUrl(docSummary.document_id)}
+                  download
+                  className="neo-btn-primary"
+                  style={{ textDecoration: 'none' }}
+                  title="Download Modified Document"
+                >
+                  <Download size={13} />
+                  <span>Export .docx</span>
+                </a>
+              </>
             )}
           </div>
         </div>
@@ -1597,38 +1675,6 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
               </select>
             </div>
 
-            <div className="ribbon-divider" />
-
-            {/* Active Target Indicator & Format Inspector Button */}
-            <div className="ribbon-target-group">
-              <button
-                type="button"
-                className={`ribbon-target-pill ${selectedPassage ? 'target-active' : ''}`}
-                onClick={() => setShowInspector(!showInspector)}
-                title="Click to toggle full Format & Style Inspector"
-              >
-                <span className="dot-indicator" style={{ background: selectedPassage ? '#10B981' : '#EAB308' }} />
-                <span className="target-pill-text">
-                  {selectedPassage
-                    ? (selectedPassage.selectedText
-                        ? `🎯 ${selectedPassage.type}: “${selectedPassage.selectedText.length > 18 ? selectedPassage.selectedText.slice(0, 16) + '…' : selectedPassage.selectedText}”`
-                        : `${selectedPassage.type}: ${selectedPassage.elementId}`)
-                    : 'Target: Document Title'}
-                </span>
-                <Sliders size={11} className="target-inspect-icon" />
-              </button>
-
-              {selectedPassage && (
-                <button
-                  type="button"
-                  className="clear-target-btn"
-                  onClick={() => setSelectedPassage(null)}
-                  title="Deselect element"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
           </div>
           )}
 
@@ -2445,6 +2491,55 @@ export default function ManipulationView({ activeEngine, selectedDocument, onBac
                 <span>Keep Changes</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          NEW DOCUMENT TITLE MODAL
+          ========================================================================= */}
+      {showNewDocModal && (
+        <div className="modal-overlay" onClick={() => setShowNewDocModal(false)}>
+          <div className="modal-card neo-window" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '420px' }}>
+            <div className="modal-header" style={{ padding: '1rem 1rem 0 1rem' }}>
+              <h3 className="modal-title font-sans text-base font-bold text-[var(--heading)]">Create New Document</h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setShowNewDocModal(false)}
+              >
+                &times;
+              </button>
+            </div>
+            <form onSubmit={submitCreateNewDoc} style={{ padding: '0.85rem 1rem 1rem 1rem' }}>
+              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-dim)', marginBottom: '0.4rem' }}>
+                Document Title
+              </label>
+              <input
+                type="text"
+                value={newDocTitle}
+                onChange={(e) => setNewDocTitle(e.target.value)}
+                autoFocus
+                placeholder="Untitled Document"
+                style={{
+                  width: '100%',
+                  padding: '0.55rem 0.75rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--panel)',
+                  color: 'var(--heading)',
+                  fontSize: '0.85rem',
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="neo-btn" onClick={() => setShowNewDocModal(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="neo-btn-primary" style={{ padding: '0.45rem 0.9rem' }}>
+                  Create Document
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

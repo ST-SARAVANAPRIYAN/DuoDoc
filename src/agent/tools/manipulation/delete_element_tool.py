@@ -75,6 +75,12 @@ class DeleteElementTool(BaseDocumentTool):
                             "type": el.type,
                             "text": el.text[:80] if el.text else ""
                         })
+                        # Record deleted bbox so base-image rendering whites out removed text
+                        if el.bbox and len(el.bbox) == 4:
+                            if doc.metadata is None:
+                                doc.metadata = {}
+                            del_map = doc.metadata.setdefault("deleted_bboxes", {})
+                            del_map.setdefault(str(p_idx), []).append(list(el.bbox))
                         # Remove element from page
                         page.elements.pop(e_idx)
                         found = True

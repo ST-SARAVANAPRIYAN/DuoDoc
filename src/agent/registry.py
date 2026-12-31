@@ -123,6 +123,11 @@ def get_manipulation_tool_registry() -> DocumentToolRegistry:
         from agent.tools.manipulation.format_list_tool import FormatListTool
         from agent.tools.manipulation.set_block_type_tool import SetBlockTypeTool
         from agent.tools.manipulation.edit_table_cell_tool import EditTableCellTool
+        from agent.tools.manipulation.table_structure_tool import TableStructureTool
+        from agent.tools.manipulation.page_manipulation_tool import PageManipulationTool
+        from agent.tools.manipulation.insert_chart_tool import InsertChartTool
+        from agent.tools.manipulation.insert_rich_section_tool import InsertRichSectionTool
+        from agent.tools.manipulation.header_footer_tool import HeaderFooterTool
         from agent.tools.manipulation.inspect_geometry_tool import InspectGeometryTool
         from agent.tools.manipulation.compensatory_reflow_tool import CompensatoryReflowTool
         from agent.tools.manipulation.verify_mutation_tool import VerifyMutationTool
@@ -138,6 +143,11 @@ def get_manipulation_tool_registry() -> DocumentToolRegistry:
         _MANIPULATION_REGISTRY.register(ClearFormattingTool())
         _MANIPULATION_REGISTRY.register(InsertContentTool())
         _MANIPULATION_REGISTRY.register(DeleteElementTool())
+        _MANIPULATION_REGISTRY.register(TableStructureTool())
+        _MANIPULATION_REGISTRY.register(PageManipulationTool())
+        _MANIPULATION_REGISTRY.register(InsertChartTool())
+        _MANIPULATION_REGISTRY.register(InsertRichSectionTool())
+        _MANIPULATION_REGISTRY.register(HeaderFooterTool())
         _MANIPULATION_REGISTRY.register(FormatListTool())
         _MANIPULATION_REGISTRY.register(SetBlockTypeTool())
         _MANIPULATION_REGISTRY.register(EditTableCellTool())

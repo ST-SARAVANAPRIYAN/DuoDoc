@@ -175,6 +175,35 @@ class DocumentCanvasRenderer:
         page_printable_w = max(150, margin_r - margin_l - indent_px)
         max_wrap_w = max(box_w + 24, page_printable_w) if box_w > 0 else page_printable_w
 
+        # Handle single-line key-value tab/multi-space or wide-bbox column alignment
+        is_kv_cover = (
+            len(raw_paragraphs) == 1
+            and ":" in raw_paragraphs[0]
+            and (
+                ("\t" in raw_paragraphs[0])
+                or ("  " in raw_paragraphs[0])
+                or (box_w > 120 and bool(re.match(r"^[A-Z][A-Z0-9\s/]{1,20}\s*:\s*\S", raw_paragraphs[0].strip())))
+            )
+        )
+        if is_kv_cover:
+            left_part, right_part = raw_paragraphs[0].split(":", 1)
+            left_clean = left_part.strip()
+            right_clean = f": {right_part.strip()}"
+            line_x = (x + indent_px) if x > 0 else (margin_l + indent_px)
+            try:
+                lw = draw.textlength(left_clean, font=font)
+            except Exception:
+                lw = len(left_clean) * (font_size * 0.6)
+            tab_offset = max(int(128 * scale_x), int(lw + 18 * scale_x))
+            tab_x = line_x + tab_offset
+            draw.text((line_x, y), left_clean, font=font, fill=fill)
+            draw.text((tab_x, y), right_clean, font=font, fill=fill)
+            try:
+                rw = draw.textlength(right_clean, font=font)
+            except Exception:
+                rw = len(right_clean) * (font_size * 0.55)
+            return (line_x, y, max(line_x + 40, tab_x + int(rw)), y + int(font_size * line_spacing * scale_y) + 4)
+
         lines: List[str] = []
         for p in raw_paragraphs:
             words = p.split()
@@ -228,11 +257,8 @@ class DocumentCanvasRenderer:
                 else:
                     line_x = max(margin_l, margin_r - int(line_w) - 4)
             else:
-                # Left or justify: if element spans significant width or was previously centered, align cleanly to left margin
-                if box_w > (margin_r - margin_l) * 0.40 or (margin_l > 0 and x > margin_l + 10):
-                    line_x = margin_l + indent_px
-                else:
-                    line_x = x + indent_px
+                # Preserve element's original x0 position instead of snapping indented blocks to margin_l
+                line_x = (x + indent_px) if x > 0 else (margin_l + indent_px)
 
             min_render_x = min(min_render_x, line_x)
             max_render_x = max(max_render_x, line_x + int(line_w))
@@ -286,6 +312,41 @@ class DocumentCanvasRenderer:
 
         return (min_render_x, min_render_y, max_render_x, max_render_y)
 
+    def _draw_rich_section(
+        self,
+        draw: ImageDraw.ImageDraw,
+        el: DocumentElement,
+        x1: int, y1: int, x2: int, y2: int,
+        font_size: int, font_family: str, draw_col: str,
+        scale_x: float, scale_y: float
+    ) -> Optional[Tuple[int, int, int, int]]:
+        """Renders divider, callout_box, code_block, or equation cleanly on Pillow canvas."""
+        if el.type == "divider":
+            mid_y = (y1 + y2) // 2
+            draw.line([(x1, mid_y), (x2, mid_y)], fill="#CBD5E1", width=max(1, int(2 * scale_y)))
+            return (x1, y1, x2, y2)
+        if el.type == "callout_box":
+            meta = el.metadata or {}
+            bg = meta.get("bg_color", "#EFF6FF")
+            accent = meta.get("accent_color", "#2563EB")
+            draw.rectangle([x1, y1, x2, y2], fill=bg, outline="#DBEAFE", width=1)
+            draw.rectangle([x1, y1, x1 + max(4, int(4 * scale_x)), y2], fill=accent)
+            f_body = self._get_font(max(10, font_size), bold=False, italic=False, font_family=font_family)
+            return self._draw_styled_text(
+                draw, el.text, f_body, x1 + int(12 * scale_x), y1 + int(8 * scale_y),
+                fill=draw_col, font_size=font_size, align="left",
+                box_w=max(40, (x2 - x1) - int(20 * scale_x)), scale_x=scale_x, scale_y=scale_y
+            )
+        if el.type == "code_block":
+            draw.rectangle([x1, y1, x2, y2], fill="#F1F5F9", outline="#CBD5E1", width=1)
+            f_mono = self._get_font(max(9, font_size), bold=False, italic=False, font_family="DejaVu Sans")
+            cur_y = y1 + int(8 * scale_y)
+            for line in (el.text or "").splitlines():
+                draw.text((x1 + int(10 * scale_x), cur_y), line[:95], font=f_mono, fill="#0F172A")
+                cur_y += int(font_size * 1.35) + 2
+            return (x1, y1, x2, y2)
+        return None
+
     def render_page(
         self,
         doc: UnifiedDocument,
@@ -294,7 +355,8 @@ class DocumentCanvasRenderer:
         highlight_box_color: Optional[str] = None,
         show_all_boxes: bool = False,
         box_width: int = 3,
-        draw_border: bool = False
+        draw_border: bool = False,
+        dirty_elem_ids: Optional[List[str]] = None
     ) -> Image.Image:
         """
         Renders a page of a UnifiedDocument into a PIL Image.
@@ -312,11 +374,13 @@ class DocumentCanvasRenderer:
             else:
                 return Image.new("RGB", (800, 1000), color=self.default_bg)
 
-        # 1. Base Layer: Use rendered bitmap if available, else blank canvas
+        # 1. Base Layer: Always prefer clean unmodified orig_image_paths (or blank page if __BLANK__)
         has_base_image = False
-        if page.image_path and os.path.exists(page.image_path):
+        orig_paths = (doc.metadata or {}).get("orig_image_paths", {}) if hasattr(doc, "metadata") else {}
+        base_img_path = orig_paths.get(str(page_id)) or page.image_path
+        if base_img_path and base_img_path != "__BLANK__" and os.path.exists(base_img_path):
             try:
-                canvas = Image.open(page.image_path).convert("RGB")
+                canvas = Image.open(base_img_path).convert("RGB")
                 has_base_image = True
             except Exception:
                 has_base_image = False
@@ -331,6 +395,20 @@ class DocumentCanvasRenderer:
         scale_y = canvas.height / page.height if page.height > 0 else 1.0
         margin_l = int(54 * scale_x)
         margin_r = canvas.width - int(54 * scale_x)
+
+        dirty_set = set(str(x) for x in ((doc.metadata or {}).get("dirty_elements", {}).get(str(page_id), []) or []))
+        if dirty_elem_ids:
+            dirty_set.update(str(x) for x in dirty_elem_ids)
+
+        # Erase deleted element regions when painting over a base page image
+        if has_base_image:
+            for d_bbox in ((doc.metadata or {}).get("deleted_bboxes", {}).get(str(page_id), []) or []):
+                if isinstance(d_bbox, (list, tuple)) and len(d_bbox) == 4:
+                    dx1 = max(0, int(d_bbox[0] * scale_x) - 6)
+                    dy1 = max(0, int(d_bbox[1] * scale_y) - 6)
+                    dx2 = min(canvas.width, max(int(d_bbox[2] * scale_x) + 12, margin_r))
+                    dy2 = min(canvas.height, int(d_bbox[3] * scale_y) + 6)
+                    draw.rectangle([dx1, dy1, dx2, dy2], fill=self.default_bg)
 
         active_rendered_bbox = None
 
@@ -388,16 +466,35 @@ class DocumentCanvasRenderer:
                 if is_target_elem:
                     active_rendered_bbox = r_box
 
-            elif is_target_elem and has_base_image:
+            elif (is_target_elem or el.id in dirty_set) and has_base_image:
+                if el.type == "image" and (el.metadata or {}).get("image_path") and os.path.exists(el.metadata["image_path"]):
+                    try:
+                        chart_img = Image.open(el.metadata["image_path"]).convert("RGB")
+                        chart_resized = chart_img.resize((max(10, box_w), max(10, box_h)))
+                        canvas.paste(chart_resized, (x1, y1))
+                        if is_target_elem:
+                            active_rendered_bbox = (x1, y1, x1 + box_w, y1 + box_h)
+                    except Exception:
+                        pass
+                    continue
                 # Non-destructive canvas patch: Clear target area cleanly across element bounds
-                clear_x1 = max(0, x1 - 4)
-                clear_x2 = min(canvas.width, x2 + 4)
-                # For wide headers or elements spanning significant width, align clear area with margins
-                if box_w > (canvas.width * 0.40) or (margin_l > 0 and x1 > margin_l + 10 and align in ("left", "center", "right")):
-                    clear_x1 = max(0, min(x1 - 4, margin_l))
-                    clear_x2 = min(canvas.width, max(x2 + 4, margin_r))
+                clear_x1 = max(0, x1 - 6)
+                clear_x2 = min(canvas.width, x2 + 12)
+                same_row_right = [
+                    oe for oe in page.elements
+                    if oe.id != el.id
+                    and (not isinstance(highlight_elem_id, (list, tuple, set)) or oe.id not in highlight_elem_id)
+                    and (oe.bbox[1] * scale_y) < (y2 + 2)
+                    and (oe.bbox[3] * scale_y) > (y1 - 2)
+                    and (oe.bbox[0] * scale_x) > (x1 + 10)
+                ]
+                if not same_row_right:
+                    clear_x2 = min(canvas.width, max(clear_x2, margin_r))
+                if box_w > (canvas.width * 0.65):
+                    clear_x1 = max(0, min(x1 - 6, margin_l))
+                    clear_x2 = min(canvas.width, max(x2 + 12, margin_r))
 
-                clear_y1 = max(0, y1 - 2)
+                clear_y1 = max(0, y1 - 6)
 
                 # Find neighboring non-target elements strictly below this element to prevent bleeding into subsequent text
                 next_elems_below = [
@@ -408,10 +505,10 @@ class DocumentCanvasRenderer:
                 ]
                 max_safe_y2 = int(min(oe.bbox[1] * scale_y for oe in next_elems_below) - 2) if next_elems_below else canvas.height
 
-                # Ensure clear_y2 cleanly covers element bounds without overlapping subsequent text
-                clear_y2 = min(canvas.height, y2 + 2, max_safe_y2)
+                # Ensure clear_y2 cleanly covers ascenders/descenders without overlapping subsequent text
+                clear_y2 = min(canvas.height, y2 + 6, max_safe_y2)
                 if clear_y2 <= clear_y1:
-                    clear_y2 = min(canvas.height, y2 + 2)
+                    clear_y2 = min(canvas.height, y2 + 6)
 
                 draw.rectangle([clear_x1, clear_y1, clear_x2, clear_y2], fill=self.default_bg)
 
@@ -425,17 +522,47 @@ class DocumentCanvasRenderer:
                     margin_l=margin_l, margin_r=margin_r,
                     spans=spans, subscript=is_sub, superscript=is_sup
                 )
-                if active_rendered_bbox is None:
-                    active_rendered_bbox = r_box
-                else:
-                    active_rendered_bbox = (
-                        min(active_rendered_bbox[0], r_box[0]),
-                        min(active_rendered_bbox[1], r_box[1]),
-                        max(active_rendered_bbox[2], r_box[2]),
-                        max(active_rendered_bbox[3], r_box[3])
-                    )
+                if is_target_elem:
+                    if active_rendered_bbox is None:
+                        active_rendered_bbox = r_box
+                    else:
+                        active_rendered_bbox = (
+                            min(active_rendered_bbox[0], r_box[0]),
+                            min(active_rendered_bbox[1], r_box[1]),
+                            max(active_rendered_bbox[2], r_box[2]),
+                            max(active_rendered_bbox[3], r_box[3])
+                        )
 
             elif not has_base_image:
+                if el.type == "image" and (el.metadata or {}).get("image_path") and os.path.exists(el.metadata["image_path"]):
+                    try:
+                        chart_img = Image.open(el.metadata["image_path"]).convert("RGB")
+                        chart_resized = chart_img.resize((max(10, box_w), max(10, box_h)))
+                        canvas.paste(chart_resized, (x1, y1))
+                        if is_target_elem:
+                            active_rendered_bbox = (x1, y1, x1 + box_w, y1 + box_h)
+                    except Exception:
+                        pass
+                    continue
+                if el.type in ("divider", "callout_box", "code_block"):
+                    r_rich = self._draw_rich_section(draw, el, x1, y1, x2, y2, font_size, font_family, draw_col, scale_x, scale_y)
+                    if is_target_elem and r_rich:
+                        active_rendered_bbox = r_rich
+                    continue
+                if el.type == "table_row":
+                    cells = (el.metadata or {}).get("cells") or [c.strip() for c in (el.text or "").split("|")]
+                    n_cols = max(1, len(cells))
+                    col_w = box_w / n_cols
+                    cell_font = self._get_font(max(10, font_size), bold=is_bold, italic=is_italic, font_family=font_family)
+                    bg_col = "#F1F5F9" if is_bold else "#FFFFFF"
+                    for c_i, c_txt in enumerate(cells):
+                        cx1 = int(x1 + c_i * col_w)
+                        cx2 = int(x1 + (c_i + 1) * col_w)
+                        draw.rectangle([cx1, y1, cx2, y2], fill=bg_col, outline="#CBD5E1", width=1)
+                        draw.text((cx1 + 6, y1 + 4), str(c_txt)[:40], font=cell_font, fill=draw_col)
+                    if is_target_elem:
+                        active_rendered_bbox = (x1, y1, x2, y2)
+                    continue
                 font = self._get_font(max(10, font_size), bold=is_bold, italic=is_italic, font_family=font_family)
                 r_box = self._draw_styled_text(
                     draw, el.text, font, x1, y1 + 2, fill=draw_col,
@@ -462,6 +589,23 @@ class DocumentCanvasRenderer:
                         outline=border_col
                     )
 
+        # Render running header / footer / page numbers if configured
+        hf = (doc.metadata or {}).get("header_footer") or {}
+        if hf:
+            hf_font = self._get_font(max(9, int(9.5 * scale_y)), bold=False, italic=False, font_family="DejaVu Sans")
+            if hf.get("header_text"):
+                draw.text((margin_l, int(20 * scale_y)), hf["header_text"], font=hf_font, fill="#64748B")
+                draw.line([(margin_l, int(36 * scale_y)), (margin_r, int(36 * scale_y))], fill="#E2E8F0", width=1)
+            footer_parts = []
+            if hf.get("footer_text"):
+                footer_parts.append(hf["footer_text"])
+            if hf.get("page_numbers"):
+                footer_parts.append(f"Page {page_id + 1} of {max(1, len(doc.pages))}")
+            if footer_parts:
+                fy = canvas.height - int(30 * scale_y)
+                draw.line([(margin_l, fy - int(8 * scale_y)), (margin_r, fy - int(8 * scale_y))], fill="#E2E8F0", width=1)
+                draw.text((margin_l, fy), "  •  ".join(footer_parts), font=hf_font, fill="#64748B")
+
         return canvas
 
 
@@ -471,7 +615,8 @@ def render_canvas(
     highlight_elem_id: Optional[str] = None,
     highlight_box_color: Optional[str] = None,
     show_all_boxes: bool = False,
-    draw_border: bool = False
+    draw_border: bool = False,
+    dirty_elem_ids: Optional[List[str]] = None
 ) -> Image.Image:
     """
     Utility entry point for dynamic canvas rendering.
@@ -483,7 +628,8 @@ def render_canvas(
         highlight_elem_id=highlight_elem_id,
         highlight_box_color=highlight_box_color,
         show_all_boxes=show_all_boxes,
-        draw_border=draw_border
+        draw_border=draw_border,
+        dirty_elem_ids=dirty_elem_ids
     )
 
 

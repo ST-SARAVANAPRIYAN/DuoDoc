@@ -149,6 +149,8 @@ export async function streamQA({
           }
         } else if (payload.type === 'answer_delta') {
           if (onAnswerDelta) onAnswerDelta(payload.delta);
+        } else if (payload.type === 'page_updated') {
+          if (onPageUpdated) onPageUpdated(payload);
         } else if (payload.type === 'done') {
           doneReceived = true;
           if (onDone) onDone(payload.result);
@@ -178,6 +180,7 @@ export async function streamManipulation({
   targetId = null,
   targetText = null,
   properties = null,
+  history = null,
   engine = 'manipulation-agent',
   renderEngine = 'canvas',
   abortSignal,
@@ -185,6 +188,7 @@ export async function streamManipulation({
   onAnswerDelta,
   onTaskDecomposition,
   onAgentStep,
+  onPageUpdated,
   onDone,
   onError,
 }) {
@@ -199,6 +203,7 @@ export async function streamManipulation({
         target_id: targetId,
         target_text: targetText,
         properties: properties,
+        history: history,
         engine,
         render_engine: renderEngine,
       }),
@@ -259,6 +264,8 @@ export async function streamManipulation({
               output: payload.output,
             });
           }
+        } else if (payload.type === 'page_updated') {
+          if (onPageUpdated) onPageUpdated(payload);
         } else if (payload.type === 'done') {
           if (onDone) onDone(payload.result);
         } else if (payload.type === 'error') {
@@ -362,4 +369,16 @@ export function prefillDocument(documentId) {
   fetch(`${API_BASE}/intelligence/prefill/${documentId}`, {
     method: 'POST',
   }).catch(() => {});
+}
+
+
+export async function saveDocument(documentId) {
+  const res = await fetch(`${API_BASE}/documents/${documentId}/save`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to save document');
+  }
+  return res.json();
 }

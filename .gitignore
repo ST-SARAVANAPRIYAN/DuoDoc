@@ -5,6 +5,7 @@ node_modules/
 dist/
 /models/
 *.log
+logs/
 uploads/
 dataset/
 data/db/

@@ -191,7 +191,9 @@ class DocumentAgentHarness:
                         c_tok = delta.get("content")
                         if c_tok:
                             content_parts.append(c_tok)
-                            yield {"type": "content_delta", "delta": c_tok}
+                            joined_so_far = "".join(content_parts)
+                            if "<|message_model|>" not in joined_so_far and "<|content_invoke_tool_json|>" not in joined_so_far:
+                                yield {"type": "content_delta", "delta": c_tok}
 
                         for tc in delta.get("tool_calls") or []:
                             idx = int(tc.get("index", 0))
@@ -209,9 +211,45 @@ class DocumentAgentHarness:
                                 entry["function"]["arguments"] += fn["arguments"]
 
                 ordered_calls = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
+                full_content = "".join(content_parts)
+
+                # Fallback parser for raw Strata/Qwen tool-call tags emitted inside content
+                if not ordered_calls and "<|content_invoke_tool_json|>" in full_content:
+                    import re as _re
+                    tag_matches = _re.findall(
+                        r"(?:<\|message_model\|>\s*([A-Za-z0-9_]+)\s*)?<\|content_invoke_tool_json\|>\s*(\{.*?\})(?=\s*(?:<\||$))",
+                        full_content,
+                        flags=_re.DOTALL,
+                    )
+                    for m_idx, (hint_name, json_blob) in enumerate(tag_matches):
+                        try:
+                            parsed = json.loads(json_blob)
+                            fn_name = parsed.get("name") or hint_name
+                            fn_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else parsed.get("arguments")
+                            if isinstance(fn_args, str):
+                                fn_args = json.loads(fn_args)
+                            if fn_name:
+                                ordered_calls.append({
+                                    "id": f"call_fallback_{m_idx}",
+                                    "type": "function",
+                                    "function": {
+                                        "name": fn_name,
+                                        "arguments": json.dumps(fn_args if isinstance(fn_args, dict) else {}),
+                                    },
+                                })
+                        except Exception:
+                            continue
+                    if ordered_calls:
+                        full_content = _re.sub(
+                            r"(?:<\|message_model\|>.*?<\|content_invoke_tool_json\|>\s*\{.*?\})",
+                            "",
+                            full_content,
+                            flags=_re.DOTALL,
+                        ).strip()
+
                 yield {
                     "type": "turn_complete",
-                    "content": "".join(content_parts),
+                    "content": full_content,
                     "thought": "".join(thought_parts),
                     "tool_calls": ordered_calls
                 }
@@ -276,6 +314,7 @@ class DocumentAgentHarness:
         collected_traces: List[Dict[str, Any]] = []
         inspected_anchors: List[Dict[str, Any]] = []
         all_thoughts: List[str] = []
+        logged_steps: List[Dict[str, Any]] = []
         final_answer = ""
 
         for iteration in range(max_iterations):
@@ -323,6 +362,14 @@ class DocumentAgentHarness:
 
                 yield {"type": "tool_call", "tool": fn_name, "args": fn_args}
                 tool_res = self.registry.execute_tool(fn_name, doc=doc, **fn_args)
+                logged_steps.append({
+                    "iteration": iteration + 1,
+                    "tool": fn_name,
+                    "args": fn_args,
+                    "success": tool_res.success,
+                    "summary": tool_res.message,
+                    "output_preview": str(tool_res.output)[:400],
+                })
                 yield {
                     "type": "tool_result",
                     "tool": fn_name,
@@ -428,6 +475,18 @@ class DocumentAgentHarness:
             citation_label += f", Block #{active_grounded_id}"
 
         latency = (time.perf_counter() - start_time) * 1000.0
+        from agent.trace_logger import log_agent_trace
+        log_agent_trace(
+            mode="understanding",
+            document_id=doc.document_id,
+            model_id=model_id,
+            prompt=query,
+            thoughts="".join(all_thoughts).strip(),
+            steps=logged_steps,
+            final_answer=clean_answer or final_answer,
+            latency_ms=latency,
+            extra={"traces_count": len(collected_traces)},
+        )
         yield {
             "type": "done",
             "result": {

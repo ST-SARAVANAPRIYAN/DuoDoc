@@ -63,6 +63,7 @@ class ManipulateRequest(BaseModel):
     target_id: Optional[str] = None
     target_text: Optional[str] = None
     properties: Optional[Dict[str, Any]] = None
+    history: Optional[List[Dict[str, str]]] = None
     engine: str = "qwopus-9b"  # "qwopus-9b", "dual-layer-vlm", or "custom-compact"
     render_engine: str = "native-office"  # "native-office" (LibreOffice 150 DPI) or "canvas" (PIL)
 

@@ -1828,6 +1828,75 @@ def run_manipulation_streaming(req: ManipulateRequest):
 
     push_checkpoint(req.document_id, doc)
 
+    def _render_and_store_pages(target_ids: List[str], tag: str) -> Dict[str, Any]:
+        if doc.metadata is None:
+            doc.metadata = {}
+        orig_paths = doc.metadata.setdefault("orig_image_paths", {})
+        dirty_map = doc.metadata.setdefault("dirty_elements", {})
+
+        touched_pages = set()
+        for tid in target_ids:
+            found = doc.find_element(tid) if tid else None
+            if found:
+                p_i, _ = found
+                touched_pages.add(p_i)
+                d_list = dirty_map.setdefault(str(p_i), [])
+                if tid not in d_list:
+                    d_list.append(tid)
+        if not touched_pages:
+            safe_idx = min(max(0, req.page_idx), max(0, len(doc.pages) - 1))
+            touched_pages.add(safe_idx)
+            d_list = dirty_map.setdefault(str(safe_idx), [])
+            for tid in target_ids:
+                if tid and tid not in d_list:
+                    d_list.append(tid)
+
+        render_folder = RENDERS_DIR / req.document_id
+        os.makedirs(render_folder, exist_ok=True)
+        re_rendered_pages: Dict[str, str] = {}
+        primary_rel_url = None
+        primary_page_idx = sorted(touched_pages)[0]
+        ts_ms = int(time.time() * 1000)
+
+        for p_i in sorted(touched_pages):
+            if not (0 <= p_i < len(doc.pages)):
+                continue
+            if str(p_i) not in orig_paths:
+                orig_paths[str(p_i)] = doc.pages[p_i].image_path or "__BLANK__"
+
+            page_dirty = dirty_map.get(str(p_i), [])
+            use_office = (tag == "modified") and ((doc.metadata or {}).get("render_mode") == "office")
+            if use_office:
+                from render.canvas import render_native_office_page
+                re_rendered_canvas = render_native_office_page(
+                    doc,
+                    page_id=p_i,
+                    highlight_elem_id=None,
+                )
+            else:
+                re_rendered_canvas = render_canvas(
+                    doc,
+                    page_id=p_i,
+                    highlight_elem_id=target_ids if target_ids else None,
+                    draw_border=False,
+                    dirty_elem_ids=page_dirty
+                )
+            mod_img_filename = f"page_{p_i}_{tag}_{ts_ms}.png"
+            re_rendered_canvas.save(render_folder / mod_img_filename)
+            rel_url = f"/uploads/renders/{req.document_id}/{mod_img_filename}"
+            doc.pages[p_i].image_path = str(render_folder / mod_img_filename)
+            re_rendered_pages[str(p_i)] = rel_url
+            if primary_rel_url is None:
+                primary_rel_url = rel_url
+
+        store_document(req.document_id, doc)
+        store_document(f"{req.document_id}_modified", doc)
+        return {
+            "primary_page_idx": primary_page_idx,
+            "primary_rel_url": primary_rel_url,
+            "re_rendered_pages": re_rendered_pages,
+        }
+
     def event_stream():
         from agent import DocumentManipulationAgent
         agent = DocumentManipulationAgent()
@@ -1839,6 +1908,7 @@ def run_manipulation_streaming(req: ManipulateRequest):
             target_id=req.target_id,
             target_text=req.target_text,
             properties=req.properties,
+            history=req.history,
             engine=req.engine or "qwopus-9b"
         )
 
@@ -1847,33 +1917,20 @@ def run_manipulation_streaming(req: ManipulateRequest):
                 yield f"data: {json.dumps(evt)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
-            elif evt["type"] in ("thought_delta", "task_decomposition", "tool_call", "tool_result"):
+            elif evt["type"] in ("thought_delta", "answer_delta", "task_decomposition", "tool_call", "tool_result"):
                 yield f"data: {json.dumps(evt)}\n\n"
+            elif evt["type"] == "page_mutation":
+                render_info = _render_and_store_pages(evt.get("affected_ids") or [], tag="live")
+                yield f"data: {json.dumps({'type': 'page_updated', 'pages': render_info['re_rendered_pages'], 'page_idx': render_info['primary_page_idx'], 'page_count': len(doc.pages)})}\n\n"
             elif evt["type"] == "done":
                 res = evt["result"]
-                if res.get("success"):
+                if res.get("success") and res.get("has_mutations", True):
                     target_ids = res.get("target_element_ids", [])
-                    re_rendered_canvas = render_canvas(
-                        doc,
-                        page_id=req.page_idx,
-                        highlight_elem_id=target_ids if target_ids else None,
-                        draw_border=False
-                    )
-                    render_folder = RENDERS_DIR / req.document_id
-                    os.makedirs(render_folder, exist_ok=True)
-                    mod_img_filename = f"page_{req.page_idx}_modified_{int(time.time())}.png"
-                    re_rendered_canvas.save(render_folder / mod_img_filename)
-
-                    rel_url = f"/uploads/renders/{req.document_id}/{mod_img_filename}"
-                    if req.page_idx < len(doc.pages):
-                        doc.pages[req.page_idx].image_path = str(render_folder / mod_img_filename)
-
-                    store_document(req.document_id, doc)
-                    mod_doc_id = f"{req.document_id}_modified"
-                    store_document(mod_doc_id, doc)
+                    render_info = _render_and_store_pages(target_ids, tag="modified")
                     _sync_docx_to_disk(req.document_id, doc)
-
-                    res["re_rendered_image_url"] = rel_url
+                    res["page_idx"] = render_info["primary_page_idx"]
+                    res["re_rendered_image_url"] = render_info["primary_rel_url"]
+                    res["re_rendered_pages"] = render_info["re_rendered_pages"]
 
                 chk_status = get_checkpoint_status(req.document_id)
                 res["undo_count"] = chk_status["undo_count"]

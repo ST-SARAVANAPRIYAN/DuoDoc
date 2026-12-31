@@ -92,8 +92,17 @@ class ReplaceTextTool(BaseDocumentTool):
                 clean_new = new_text.strip()
                 prefix_clean = prefix.strip()
                 if prefix_clean and clean_new.lower().startswith(prefix_clean.lower()):
-                    after_prefix = re.sub(rf"^{re.escape(prefix_clean)}\s*:\s*", "", clean_new, flags=re.IGNORECASE)
-                    elem.text = f"{prefix}: {after_prefix}"
+                    new_prefix = clean_new.split(":", 1)[0]
+                    if new_prefix != prefix.lstrip():
+                        leading_ws = elem.text[: len(elem.text) - len(elem.text.lstrip())]
+                        elem.text = f"{leading_ws}{clean_new}"
+                    else:
+                        after_prefix = re.sub(rf"^{re.escape(prefix_clean)}\s*:\s*", "", clean_new, flags=re.IGNORECASE)
+                        elem.text = f"{prefix}: {after_prefix}"
+                elif ":" in clean_new:
+                    # Caller supplied a full KEY : VALUE replacement (e.g. fixing a typo in the key)
+                    leading_ws = elem.text[: len(elem.text) - len(elem.text.lstrip())]
+                    elem.text = f"{leading_ws}{clean_new}"
                 else:
                     elem.text = f"{prefix}: {clean_new}"
             else:
@@ -114,8 +123,17 @@ class ReplaceTextTool(BaseDocumentTool):
             message=f"Updated text for '{target_id}' from '{old_text[:30]}...' to '{elem.text[:30]}...'.",
             metadata={
                 "target_id": target_id,
+                "affected_ids": [target_id],
                 "old_text": old_text,
                 "new_text": elem.text,
-                "inverse": {"text": old_text}
+                "inverse": {"text": old_text},
+                "applied_plans": [{
+                    "target_id": target_id,
+                    "target_text": elem.text,
+                    "operation": "REPLACE_TEXT",
+                    "property": "text",
+                    "value": elem.text,
+                    "updates": {"text": elem.text},
+                }],
             }
         )

@@ -7,11 +7,14 @@ native Microsoft Word (.docx) documents preserving styles, alignments, and table
 """
 
 import io
+import os
 import re
 from dataclasses import asdict
 from docx import Document
-from docx.shared import Pt, RGBColor
+from docx.shared import Pt, RGBColor, Inches
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 from typing import Optional, List, Dict, Any
 
 from schema import UnifiedDocument, DocumentPage, DocumentElement, normalize_font_family_and_style
@@ -146,45 +149,125 @@ class DocxDocumentExporter:
         """
         word_doc = Document()
 
-        for page in doc.pages:
-            for elem in page.elements:
+        hf = (doc.metadata or {}).get("header_footer") or {}
+        if hf and word_doc.sections:
+            sec = word_doc.sections[0]
+            if hf.get("header_text"):
+                hp = sec.header.paragraphs[0]
+                hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                hr = hp.add_run(hf["header_text"])
+                hr.font.size = Pt(9)
+                hr.font.color.rgb = RGBColor(100, 116, 139)
+            if hf.get("footer_text") or hf.get("page_numbers"):
+                fp = sec.footer.paragraphs[0]
+                fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                parts = [p for p in [hf.get("footer_text"), "Page 1" if hf.get("page_numbers") else ""] if p]
+                fr = fp.add_run("  •  ".join(parts))
+                fr.font.size = Pt(9)
+                fr.font.color.rgb = RGBColor(100, 116, 139)
+
+        for p_idx, page in enumerate(doc.pages):
+            if p_idx > 0 and page.elements:
+                word_doc.add_page_break()
+
+            elements = page.elements
+            i = 0
+            while i < len(elements):
+                elem = elements[i]
                 style = elem.style
-                text = elem.text.strip("\r\n")
+                text = (elem.text or "").strip("\r\n")
+
+                # Embedded images / charts
+                if elem.type == "image":
+                    img_path = (elem.metadata or {}).get("image_path")
+                    if img_path and os.path.exists(img_path):
+                        try:
+                            p_img = word_doc.add_paragraph()
+                            p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_img.add_run().add_picture(img_path, width=Inches(5.0))
+                        except Exception:
+                            pass
+                    i += 1
+                    continue
+
+                # Group consecutive table_row elements into one native multi-row table
+                if elem.type == "table_row":
+                    group_rows = []
+                    while i < len(elements) and elements[i].type == "table_row":
+                        r_el = elements[i]
+                        cells = (r_el.metadata or {}).get("cells") or [c.strip() for c in (r_el.text or "").split("|")]
+                        group_rows.append((r_el, [str(c) for c in cells]))
+                        i += 1
+
+                    n_cols = max((len(c) for _, c in group_rows), default=1)
+                    table = word_doc.add_table(rows=len(group_rows), cols=n_cols)
+                    table.style = "Table Grid"
+                    for r_i, (r_el, cells) in enumerate(group_rows):
+                        row_cells = table.rows[r_i].cells
+                        for c_i in range(n_cols):
+                            c_txt = cells[c_i] if c_i < len(cells) else ""
+                            row_cells[c_i].text = c_txt
+                            if r_el.style.bold or r_i == 0:
+                                try:
+                                    shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="F1F5F9"/>')
+                                    row_cells[c_i]._tc.get_or_add_tcPr().append(shading)
+                                except Exception:
+                                    pass
+                            for p_cell in row_cells[c_i].paragraphs:
+                                for r_cell in p_cell.runs:
+                                    r_cell.font.size = Pt(max(9, r_el.style.font_size or 10.5))
+                                    r_cell.bold = bool(r_el.style.bold or r_i == 0)
+                    continue
+
                 if not text:
+                    i += 1
                     continue
 
                 is_form_field = "\t" in text or (":" in text and any(k in text.lower() for k in ("name", "date", "dept", "department", "reg no", "reg. no", "reg", "topic", "roll", "subject", "code")))
-                if is_form_field:
-                    align_enum = WD_ALIGN_PARAGRAPH.LEFT
-                else:
-                    align_enum = ALIGN_MAPPING.get(style.alignment.lower(), WD_ALIGN_PARAGRAPH.LEFT)
+                align_enum = WD_ALIGN_PARAGRAPH.LEFT if is_form_field else ALIGN_MAPPING.get(style.alignment.lower(), WD_ALIGN_PARAGRAPH.LEFT)
                 spans = elem.metadata.get("spans") if elem.metadata else None
 
-                # Headings
-                if elem.type == "heading":
-                    p = word_doc.add_paragraph()
+                if elem.type == "divider":
+                    p_div = word_doc.add_paragraph()
+                    p_div.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    try:
+                        pBdr = parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="6" w:space="1" w:color="CBD5E1"/></w:pBdr>')
+                        p_div._p.get_or_add_pPr().append(pBdr)
+                    except Exception:
+                        p_div.add_run("────────────────────────────────────────")
+                    i += 1
+                    continue
+
+                if elem.type in ("callout_box", "code_block"):
+                    meta = elem.metadata or {}
+                    bg_hex = (meta.get("bg_color") or ("F1F5F9" if elem.type == "code_block" else "EFF6FF")).lstrip("#")
+                    accent_hex = (meta.get("accent_color") or "2563EB").lstrip("#")
+                    p_box = word_doc.add_paragraph()
+                    p_box.paragraph_format.left_indent = Pt(10)
+                    p_box.paragraph_format.space_before = Pt(6)
+                    p_box.paragraph_format.space_after = Pt(6)
+                    try:
+                        shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg_hex}"/>')
+                        p_box._p.get_or_add_pPr().append(shd)
+                        if elem.type == "callout_box":
+                            bdr = parse_xml(f'<w:pBdr {nsdecls("w")}><w:left w:val="single" w:sz="18" w:space="8" w:color="{accent_hex}"/></w:pBdr>')
+                            p_box._p.get_or_add_pPr().append(bdr)
+                    except Exception:
+                        pass
+                    r_box = p_box.add_run(text)
+                    DocxDocumentExporter._apply_run_style(r_box, style)
+                    i += 1
+                    continue
+
+                if elem.type == "list_item":
+                    list_style = "List Number" if (elem.metadata or {}).get("list_type") == "ordered" else "List Bullet"
+                    clean_item = re.sub(r"^\s*(?:[•\-*]|\d+[.)])\s+", "", text)
+                    try:
+                        p = word_doc.add_paragraph(style=list_style)
+                    except Exception:
+                        p = word_doc.add_paragraph()
                     p.alignment = align_enum
-                    if getattr(style, "indent", 0.0) > 0:
-                        p.paragraph_format.left_indent = Pt(style.indent)
-                    if getattr(style, "line_spacing", 1.15) > 0:
-                        p.paragraph_format.line_spacing = style.line_spacing
-
-                    DocxDocumentExporter._add_runs_to_paragraph(p, text, style, spans)
-
-                # Table rows (pipe-separated)
-                elif elem.type == "table_row":
-                    cells = [c.strip() for c in text.split("|")]
-                    table = word_doc.add_table(rows=1, cols=len(cells))
-                    table.style = "Table Grid"
-                    hdr_cells = table.rows[0].cells
-                    for c_idx, cell_text in enumerate(cells):
-                        hdr_cells[c_idx].text = cell_text
-                        for p in hdr_cells[c_idx].paragraphs:
-                            for r in p.runs:
-                                r.font.size = Pt(max(9, style.font_size))
-                                r.bold = style.bold
-
-                # Standard Paragraphs
+                    DocxDocumentExporter._add_runs_to_paragraph(p, clean_item, style, spans)
                 else:
                     p = word_doc.add_paragraph()
                     p.alignment = align_enum
@@ -192,8 +275,12 @@ class DocxDocumentExporter:
                         p.paragraph_format.left_indent = Pt(style.indent)
                     if getattr(style, "line_spacing", 1.15) > 0:
                         p.paragraph_format.line_spacing = style.line_spacing
-
+                    if elem.metadata and "space_before" in elem.metadata:
+                        p.paragraph_format.space_before = Pt(float(elem.metadata["space_before"]))
+                    if elem.metadata and "space_after" in elem.metadata:
+                        p.paragraph_format.space_after = Pt(float(elem.metadata["space_after"]))
                     DocxDocumentExporter._add_runs_to_paragraph(p, text, style, spans)
+                i += 1
 
         stream = io.BytesIO()
         word_doc.save(stream)

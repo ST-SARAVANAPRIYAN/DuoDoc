@@ -302,3 +302,35 @@ def get_benchmark_samples():
             logger.warning(f"Error loading FUNSD samples: {e}")
 
     return samples
+
+
+@router.post("/{doc_id}/save")
+def save_document(doc_id: str):
+    """Persists the current UnifiedDocument AST and syncs the .docx file on disk."""
+    doc = get_document(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+
+    store_document(doc_id, doc)
+    store_document(f"{doc_id}_modified", doc)
+
+    saved_docx_path = None
+    try:
+        from export.docx_exporter import DocxDocumentExporter
+        matched = [f for f in os.listdir(UPLOAD_DIR) if f.startswith(doc_id) and f.endswith(".docx")]
+        if matched:
+            target_path = os.path.join(UPLOAD_DIR, matched[0])
+        else:
+            target_path = os.path.join(UPLOAD_DIR, f"{doc_id}_saved.docx")
+        DocxDocumentExporter.export_to_file(doc, target_path)
+        saved_docx_path = target_path
+    except Exception as ex:
+        logger.warning(f"DOCX sync during save skipped: {ex}")
+
+    from datetime import datetime, timezone
+    return {
+        "success": True,
+        "document_id": doc_id,
+        "saved_docx": bool(saved_docx_path),
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+    }

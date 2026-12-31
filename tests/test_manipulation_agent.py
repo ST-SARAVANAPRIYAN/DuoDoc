@@ -518,3 +518,146 @@ def test_multi_target_verification_with_target_prop_map(sample_test_doc):
 
 
 
+
+
+def test_table_structure_page_and_chart_tools(sample_test_doc, tmp_path):
+    from schema import DocumentElement, ElementStyle
+    from agent.tools.manipulation import TableStructureTool, PageManipulationTool, InsertChartTool
+
+    # 1. TableStructureTool
+    sample_test_doc.pages[0].elements.append(
+        DocumentElement(
+            id="table_row_0_0",
+            type="table_row",
+            page=0,
+            text="Model | MAE",
+            bbox=[72.0, 400.0, 500.0, 422.0],
+            style=ElementStyle(),
+            metadata={"cells": ["Model", "MAE"]},
+        )
+    )
+    tbl_tool = TableStructureTool()
+    res_row = tbl_tool.execute(sample_test_doc, action="add_row", page_idx=0, values=["XGBoost", "0.14"])
+    assert res_row.success is True
+    assert len([e for e in sample_test_doc.pages[0].elements if e.type == "table_row"]) == 2
+
+    res_col = tbl_tool.execute(sample_test_doc, action="add_column", page_idx=0, values=["R2", "0.92"])
+    assert res_col.success is True
+    assert "R2" in sample_test_doc.pages[0].elements[-2].metadata["cells"]
+
+    # 2. PageManipulationTool
+    pg_tool = PageManipulationTool()
+    res_pg = pg_tool.execute(sample_test_doc, action="add_page", initial_title="Appendix")
+    assert res_pg.success is True
+    assert len(sample_test_doc.pages) == 2
+
+    res_orient = pg_tool.execute(sample_test_doc, action="set_orientation", page_idx=1, orientation="landscape")
+    assert res_orient.success is True
+    assert sample_test_doc.pages[1].width > sample_test_doc.pages[1].height
+
+    # 3. InsertChartTool
+    chart_tool = InsertChartTool()
+    res_chart = chart_tool.execute(
+        sample_test_doc,
+        chart_type="bar",
+        title="Model MAE Comparison",
+        labels=["Baseline", "XGBoost"],
+        values=[0.28, 0.14],
+        page_idx=1,
+        caption="Figure 1: MAE Comparison",
+    )
+    assert res_chart.success is True
+    assert any(e.type == "image" and e.metadata.get("chart_type") == "bar" for e in sample_test_doc.pages[1].elements)
+
+
+def test_rich_section_blocks_and_create_table(sample_test_doc):
+    from agent.tools.manipulation import InsertContentTool, TableStructureTool, InsertRichSectionTool
+    from export.docx_exporter import DocxDocumentExporter
+
+    # 1. InsertContentTool with structured blocks
+    ins = InsertContentTool()
+    r_blk = ins.execute(
+        sample_test_doc,
+        page_idx=0,
+        blocks=[
+            {"type": "heading", "text": "MoE Overview"},
+            {"type": "paragraph", "text": "Sparse gating activates top-k experts per token."},
+            {"type": "bullet", "text": "Lower FLOPs per token"},
+        ],
+    )
+    assert r_blk.success is True
+    assert len(r_blk.metadata["affected_ids"]) == 3
+
+    # 2. TableStructureTool create_table
+    tbl = TableStructureTool()
+    r_tbl = tbl.execute(
+        sample_test_doc,
+        action="create_table",
+        page_idx=0,
+        headers=["Model", "Active Params"],
+        rows=[["Dense 7B", "7B"], ["Mixtral 8x7B", "13B"]],
+    )
+    assert r_tbl.success is True
+    assert len(r_tbl.metadata["affected_ids"]) == 3
+
+    # 3. InsertRichSectionTool (callout_box, code_block, equation, toc, divider)
+    rich = InsertRichSectionTool()
+    for sec, kw in [
+        ("callout_box", {"title": "Note", "text": "Load balancing loss prevents router collapse."}),
+        ("code_block", {"text": "y = sum(g_i * E_i(x))"}),
+        ("equation", {"text": "y = \\sum_{i \\in TopK} G(x)_i E_i(x)"}),
+        ("toc", {"title": "Contents"}),
+        ("divider", {}),
+    ]:
+        res = rich.execute(sample_test_doc, section_type=sec, page_idx=0, **kw)
+        assert res.success is True
+
+    # 4. Verify DocxDocumentExporter serializes all new element types cleanly
+    stream = DocxDocumentExporter.export_to_stream(sample_test_doc)
+    assert stream.getbuffer().nbytes > 1000
+
+
+def test_headers_footers_scatter_area_and_paragraph_spacing(sample_test_doc):
+    from agent.tools.manipulation import HeaderFooterTool, InsertChartTool, ApplyStyleTool
+    from export.docx_exporter import DocxDocumentExporter
+    from render.canvas import render_canvas
+
+    # 1. HeaderFooterTool
+    hf_tool = HeaderFooterTool()
+    res_hf = hf_tool.execute(
+        sample_test_doc,
+        header_text="DuoDoc Technical Report",
+        footer_text="Confidential",
+        page_numbers=True,
+    )
+    assert res_hf.success is True
+    assert sample_test_doc.metadata["header_footer"]["page_numbers"] is True
+
+    # 2. Scatter and Area charts
+    chart_tool = InsertChartTool()
+    for ctype in ("scatter", "area"):
+        rc = chart_tool.execute(
+            sample_test_doc,
+            chart_type=ctype,
+            title=f"{ctype.title()} Metric",
+            labels=["Q1", "Q2", "Q3"],
+            values=[10, 24, 18],
+            page_idx=0,
+        )
+        assert rc.success is True
+
+    # 3. ApplyStyleTool space_before / space_after
+    st_tool = ApplyStyleTool()
+    rs = st_tool.execute(
+        sample_test_doc,
+        target_element_ids=["title_0"],
+        updates={"space_before": 12, "space_after": 8},
+    )
+    assert rs.success is True
+    assert sample_test_doc.pages[0].elements[0].metadata["space_before"] == 12.0
+
+    # 4. Render canvas & export docx cleanly
+    img = render_canvas(sample_test_doc, page_id=0)
+    assert img.width > 0
+    stream = DocxDocumentExporter.export_to_stream(sample_test_doc)
+    assert stream.getbuffer().nbytes > 1000

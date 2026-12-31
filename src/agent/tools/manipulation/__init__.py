@@ -15,6 +15,11 @@ from .find_and_replace_tool import FindAndReplaceTool
 from .format_list_tool import FormatListTool
 from .set_block_type_tool import SetBlockTypeTool
 from .edit_table_cell_tool import EditTableCellTool
+from .table_structure_tool import TableStructureTool
+from .page_manipulation_tool import PageManipulationTool
+from .insert_chart_tool import InsertChartTool
+from .insert_rich_section_tool import InsertRichSectionTool
+from .header_footer_tool import HeaderFooterTool
 
 __all__ = [
     "LocateElementTool",
@@ -30,4 +35,9 @@ __all__ = [
     "FormatListTool",
     "SetBlockTypeTool",
     "EditTableCellTool",
+    "TableStructureTool",
+    "PageManipulationTool",
+    "InsertChartTool",
+    "InsertRichSectionTool",
+    "HeaderFooterTool",
 ]

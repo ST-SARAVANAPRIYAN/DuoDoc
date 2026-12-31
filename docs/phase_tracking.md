@@ -2277,3 +2277,87 @@
 - **Verification:**
   - `npm run build` in `frontend/`: Built cleanly in `270ms`.
   - `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py`: **40 passed** in `4.73s`.
+- **Post-Phase 49 TipTap Visual Fidelity Upgrade:**
+  - Added live HTML5 canvas cropping in `TipTapDocumentEditor.jsx` from `page.image_url` + `el.bbox` so embedded logos and matplotlib figures render inline inside TipTap.
+  - Added `PageBreak` node separators (`Page 2`, `Page 3`, ...) between `docSummary.pages`.
+  - Added `computeLeftOffset` (`marginLeft`), `white-space: pre-wrap`, `applyTextCase`, and automatic splitting of merged `·` / `•` bullet paragraphs into real TipTap `bulletList` items.
+  - Verified: `npm run build` (`474ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `3.35s`).
+  - **TipTap Spatial Reading Order & Cover-Page Alignment Fix:**
+    - Added `sortElementsByVisualOrder()` in `TipTapDocumentEditor.jsx` (`y0` then `x0`) so header logos (`M. Kumarasamy` & `IBM`) and Figures 1–5 appear in exact spatial order instead of appended at page end.
+    - Grouped same-row images into borderless `header-row` tables (left/right aligned) and cover-page `KEY : VALUE` lines into borderless 2-column `kv-cover` tables with proportional `widthPct` image sizing.
+    - Verified: `npm run build` (`940ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `8.37s`).
+  - **TipTap A4 Dimensions, Pixel-Accurate Logos & Content-Sync Optimization:**
+    - Switched TipTap image sizing from cell-relative `%` (`widthPct`) to exact point-derived pixel widths (`widthPx`) so side-by-side header logos and figures keep true proportions.
+    - Added `lastContentSigRef` diffing in `TipTapDocumentEditor.jsx` to avoid redundant `setContent` calls/cursor jumps, and set `.tiptap-paper-sheet` to A4 width (`794px`, `52px 60px` padding).
+    - Verified: `npm run build` (`1.10s`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `12.20s`).
+  - **Ribbon & Classic Canvas Refresh Fix:**
+    - Added `withCacheBuster()` (`?t=Date.now()`) in `ManipulationView.jsx` for `re_rendered_image_url` in both `handleStreamDone` and `handleRibbonAction` so Classic Canvas always displays the updated page PNG immediately.
+    - Removed Ribbon chat-message injection (`"Ribbon Action: ..."`) and checkpoint creation on Ribbon clicks, and removed the duplicate `Target: Document Title` pill from the Ribbon.
+    - Verified: `npm run build` (`942ms`).
+  - **Classic Canvas Alignment & Whiteout Bounds Fix (`src/render/canvas.py`):**
+    - Preserved each element's original `x0` horizontal position (`line_x = x + indent_px` when `x > 0`) instead of snapping indented blocks (e.g. `NAME : JEEVA K`) to `margin_l`.
+    - Expanded `clear_y1`/`clear_y2` (`±6px`) and `clear_x2` (`+12px`) bounds to cleanly erase italic/bold ascenders and descenders without ghosting.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `11.41s`).
+  - **Structured Agent Trace Logging (`src/agent/trace_logger.py`):**
+    - Added `log_agent_trace()` writing JSONL records (`timestamp`, `mode`, `document_id`, `model_id`, `prompt`, `thoughts`, `steps`, `final_answer`, `latency_ms`) to `logs/agent_traces.jsonl` and emitting a concise `[mode]` summary to the backend logger.
+    - Wired into both `DocumentAgentHarness` (`src/agent/harness.py`) and `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`); added `logs/` to `.gitignore`.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `9.04s`).
+  - **Strata Raw Tool-Tag Fallback, `KEY : VALUE` Typo Fix & Column Alignment:**
+    - Added fallback parser in `DocumentAgentHarness._stream_completion` (`src/agent/harness.py`) to extract and execute `<|message_model|>...<|content_invoke_tool_json|>{...}` tool calls instead of leaking raw tags and halting the loop.
+    - Fixed `ReplaceTextTool` (`src/agent/tools/manipulation/replace_text_tool.py`) so full `KEY : VALUE` replacements (e.g. fixing `"DEPATMENT"` → `"DEPARTMENT"`) do not double-prepend the old key.
+    - Updated `render_canvas` (`src/render/canvas.py`) to align `KEY : VALUE` columns whenever `box_w > 120` even when extracted AST text has a single space before `:`.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `3.76s`).
+  - **Closed-Loop Visual Verification & Row-Clear Whiteout Fix:**
+    - Updated `render_canvas` (`src/render/canvas.py`) to extend `clear_x2` to `margin_r` whenever no sibling element sits to the right on the same row, eliminating trailing overflow pixels after longer-to-shorter text edits.
+    - Upgraded `VerifyMutationTool` (`src/agent/tools/manipulation/verify_mutation_tool.py`) to return `surrounding_context` (neighboring elements' text/typography) and optionally attach the re-rendered page preview (`cropped_image` when `include_image=True` from `ManipulationAgentHarness` with vision enabled) so the VLM inspects the actual rendered After image before finishing.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `2.48s`).
+  - **Conversation Memory & Key-Padding Fix:**
+    - Wired recent chat `history` (last 8 user/assistant turns) from `ManipulationView.jsx` → `streamManipulation` (`client.js`) → `ManipulateRequest` (`backend/schemas.py`, `backend/routes/intelligence_routes.py`) → `DocumentManipulationAgent` (`src/agent/manipulation_agent.py`) → `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`), and bumped `manipulation_agent.py`'s harness `max_iterations` from `6` to `25`.
+    - Updated `MANIPULATION_SYSTEM_PROMPT` to ask a brief clarifying question when an instruction remains ambiguous even with conversation history.
+    - Fixed `ReplaceTextTool` (`src/agent/tools/manipulation/replace_text_tool.py`) so spacing/padding changes before `:` (e.g. aligning `"NAME       : JEEVA K"`) are preserved instead of overwritten by the old prefix.
+    - Verified: `npm run build` (`508ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `5.48s`).
+  - **Consistent Colon Column Offset & Post-Edit Verification Reset:**
+    - Updated `render_canvas` (`src/render/canvas.py`) so `tab_offset` is `max(128 * scale_x, lw + 18 * scale_x)` instead of `0.45 * box_w`, preventing long values (e.g. `TOPIC : HOTEL RECOMMENDATION SYSTEM`) from pushing `:` out of alignment.
+    - Cleared `seen_read_calls` after any successful mutation in `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`) so post-edit `inspect_page`/`read_section` calls are never skipped as duplicates, and strengthened Rule 7 to analyze tool outputs/errors and run `verify_mutation`.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**40 passed** in `8.50s`).
+  - **Clean-Baseline Rendering + Table, Page & Chart Visualization Tools:**
+    - Preserved original page image paths in `doc.metadata["orig_image_paths"]` and tracked `doc.metadata["dirty_elements"]` in `/manipulate/stream` (`backend/routes/intelligence_routes.py`) and `render_canvas` (`src/render/canvas.py`), so every re-render starts from the clean original PNG and redraws all dirty elements without cumulative pixel-baking artifacts.
+    - Added 3 new manipulation tools in `src/agent/tools/manipulation/` and registered them in `src/agent/registry.py` + `ManipulationView.jsx`:
+      - `TableStructureTool` (`modify_table_structure`: `add_row`, `delete_row`, `add_column`, `delete_column`, `style_header`)
+      - `PageManipulationTool` (`manage_page`: `add_page`, `delete_page`, `reorder_page`, `set_orientation`)
+      - `InsertChartTool` (`insert_chart`: Pillow-rendered `bar`, `line`, and `pie` charts + optional caption, rendered in both Classic Canvas and TipTap Live)
+    - Verified: `npm run build` (`575ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `6.08s`).
+  - **Multi-Page Re-Render Fix (`/manipulate/stream` & `ManipulationView.jsx`):**
+    - Updated `/manipulate/stream` (`backend/routes/intelligence_routes.py`) to detect all `touched_pages` from `target_element_ids` (e.g. Page 7 when `insert_chart` runs while the user is viewing Page 1) and re-render every mutated page into `re_rendered_pages`.
+    - Updated `handleStreamDone` (`frontend/src/views/ManipulationView.jsx`) to apply `re_rendered_pages` URLs with cache-busting across all modified pages.
+    - Verified: `npm run build` (`1.46s`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `10.90s`).
+  - **New Document Modal, Save Endpoint & Undo/Redo Cache-Busting:**
+    - Added `POST /api/documents/{doc_id}/save` (`backend/routes/document_routes.py`) and `saveDocument()` (`frontend/src/api/client.js`) to persist the active `UnifiedDocument` AST and sync `.docx` to disk.
+    - Added a **Save** (`Save` / `Saved`) button next to `Export .docx` in `ManipulationView.jsx`, a titled **Create New Document** modal for `New Doc`, and `withCacheBuster()` preservation on `handleUndo` / `handleRedo` so Classic Canvas refreshes immediately.
+    - Verified: `npm run build` (`365ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `6.35s`).
+  - **Blank-Page Chart Pasting, Deleted Whiteouts, Metadata Reindexing & Live Mid-Stream Page Updates:**
+    - Updated `render_canvas` (`src/render/canvas.py`) to paste `image` elements (`metadata["image_path"]`) on newly added blank pages (`not has_base_image`) and erase `deleted_bboxes` when painting over a base image.
+    - Updated `DeleteElementTool` (`src/agent/tools/manipulation/delete_element_tool.py`) to record `deleted_bboxes`, and `PageManipulationTool` (`src/agent/tools/manipulation/page_manipulation_tool.py`) to remap `orig_image_paths`, `dirty_elements`, and `deleted_bboxes` on add/delete/reorder.
+    - Tightened `InsertContentTool` (`src/agent/tools/manipulation/insert_content_tool.py`) `bbox` height estimation based on wrapped line count instead of fixed 90pt spacing.
+    - Added live mid-stream `page_mutation` → `page_updated` SSE events (`manipulation_harness.py`, `intelligence_routes.py`, `client.js`, `ManipulationView.jsx`) so multi-step edits and charts render in real time.
+    - Verified: `npm run build` (`646ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `3.92s`).
+  - **Invisible Paragraph Root-Cause Fix, `__BLANK__` Page Sentinel & `create_table`:**
+    - Added `affected_ids` + `applied_plans` to `InsertContentTool` (`src/agent/tools/manipulation/insert_content_tool.py`) and `inserted_ids` / `deleted_ids` fallback tracking in `ManipulationAgentHarness` (`src/agent/manipulation_harness.py`).
+    - Stored `"__BLANK__"` in `orig_image_paths` for newly created pages (`backend/routes/intelligence_routes.py`) and treated `"__BLANK__"` as `has_base_image=False` in `render_canvas` (`src/render/canvas.py`), guaranteeing every inserted paragraph, heading, table, and chart renders on new pages.
+    - Added `create_table` (`headers` + `rows`) to `TableStructureTool` (`src/agent/tools/manipulation/table_structure_tool.py`) and bordered cell-grid rendering for `table_row` elements in `render_canvas`.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `3.82s`).
+  - **Structured `blocks` Batching, `DocxDocumentExporter` Upgrade & LibreOffice Final Render:**
+    - Upgraded `InsertContentTool` (`src/agent/tools/manipulation/insert_content_tool.py`) with structured `blocks` (`heading`, `paragraph`, `bullet`) for single-call section generation and dynamic `page.width - 54` bounding boxes.
+    - Centered `InsertChartTool` (`src/agent/tools/manipulation/insert_chart_tool.py`) figures and captions dynamically on `page.width`.
+    - Upgraded `DocxDocumentExporter` (`src/export/docx_exporter.py`) to add page breaks between pages, group consecutive `table_row` elements into multi-row shaded `Table Grid` tables, embed `image_path` charts via `add_picture()`, and render `list_item` elements with `List Bullet` / `List Number`.
+    - Updated `create-blank` (`backend/routes/document_library_routes.py`) to A4 (`595×842pt`) with `render_mode: "office"`, and wired `render_native_office_page` (`backend/routes/intelligence_routes.py`) for final LibreOffice Word-quality rendering on `done`.
+    - Verified: `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**41 passed** in `3.96s`).
+  - **Rich Document Sections Tool (`insert_rich_section`):**
+    - Created `InsertRichSectionTool` (`src/agent/tools/manipulation/insert_rich_section_tool.py`) supporting `callout_box`, `code_block`, `equation`, `toc` (auto-generated from document headings), and `divider`.
+    - Added rendering support in `render_canvas` (`src/render/canvas.py`), Word XML shading/borders in `DocxDocumentExporter` (`src/export/docx_exporter.py`), registry export (`src/agent/registry.py`), UI label (`ManipulationView.jsx`), and unit tests (`tests/test_manipulation_agent.py`).
+    - Verified: `npm run build` (`625ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**42 passed** in `4.65s`).
+  - **Headers/Footers, Page Numbers, `scatter`/`area` Charts & Paragraph Spacing (`space_before`/`space_after`):**
+    - Created `HeaderFooterTool` (`src/agent/tools/manipulation/header_footer_tool.py` — `manage_headers_footers`) and rendered running headers/footers/page numbers in both `render_canvas` (`src/render/canvas.py`) and `DocxDocumentExporter` (`src/export/docx_exporter.py`).
+    - Expanded `InsertChartTool` (`src/agent/tools/manipulation/insert_chart_tool.py`) with `scatter` and `area` chart types.
+    - Added `space_before` and `space_after` to `ApplyStyleTool` (`src/agent/tools/manipulation/apply_style_tool.py`) and `DocxDocumentExporter`, registered `HeaderFooterTool`, and added UI label in `ManipulationView.jsx`.
+    - Verified: `npm run build` (`423ms`) and `pytest tests/test_agent.py tests/test_manipulation_agent.py tests/test_execution.py` (**43 passed** in `5.59s`).
